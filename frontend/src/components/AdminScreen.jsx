@@ -109,7 +109,7 @@ export default function AdminScreen({ onClose }) {
   };
 
   const handleExportMealsCsv = () => {
-    const header = ['participant_code', 'display_name', 'date', 'record_type', 'menu_name', 'calories', 'protein_g', 'fat_g', 'carbs_g', 'ai_calories', 'ai_protein_g', 'ai_fat_g', 'ai_carbs_g', 'source'];
+    const header = ['participant_code', 'display_name', 'date', 'record_type', 'menu_name', 'calories', 'protein_g', 'fat_g', 'carbs_g', 'ai_calories', 'ai_protein_g', 'ai_fat_g', 'ai_carbs_g', 'source', 'entry_method'];
     const lines = [header.join(',')];
     state.profiles.forEach((p) => {
       const meals = (byUser[p.id] && byUser[p.id].kinds.meals) || [];
@@ -120,7 +120,7 @@ export default function AdminScreen({ onClose }) {
           p.participant_code, p.display_name, m.log_date || (m.timestamp || '').slice(0, 10), type, m.menu_name,
           m.calories, m.protein_g, m.fat_g, m.carbs_g,
           ai.calories, ai.protein_g, ai.fat_g, ai.carbs_g,
-          m.source || (ai.calories !== undefined ? 'ai_gemini' : '')
+          m.source || (ai.calories !== undefined ? 'ai_gemini' : ''), m.entry_method || ''
         ].map(csvCell).join(','));
       });
     });

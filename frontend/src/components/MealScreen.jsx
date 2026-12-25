@@ -18,6 +18,7 @@ import {
   getActiveMyProtein
 } from '../utils/demoData';
 import { getUserStorageData, setUserStorageData } from '../utils/authService';
+import { MEAL_PRESETS, addMeal, estimateFromLevels, getFrequentMeals, mealLabelByTime, removeRecords } from '../utils/records';
 
 const toNum = (v) => {
   const n = parseFloat(v);
@@ -26,7 +27,7 @@ const toNum = (v) => {
 
 const NO_PROTEIN = { product_name: '未登録', serving_size_g: 0, calories: 0, protein_g: 0, fat_g: 0, carbs_g: 0 };
 
-export default function MealScreen({ onRecordSuccess, dataVersion }) {
+export default function MealScreen({ onRecordSuccess, dataVersion, initialTab = 'ai' }) {
   const getNowTime = () => {
     const d = new Date();
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -39,16 +40,6 @@ export default function MealScreen({ onRecordSuccess, dataVersion }) {
     const day = String(d.getDate()).padStart(2, '0');
     return `${year}-${month}-${day}`;
   };
-
-  const quickMealPresets = [
-    { name: 'サラダチキン＆おにぎり', cal: 450, p: '高', c: '普通', f: '低' },
-    { name: '高タンパク和定食（焼き魚）', cal: 600, p: '高', c: '普通', f: '普通' },
-    { name: '鶏胸肉とブロッコリー玄米', cal: 500, p: '高', c: '普通', f: '低' },
-    { name: '豆腐と豚しゃぶサラダ', cal: 400, p: '高', c: '低', f: '低' },
-    { name: '牛赤身肉ステーキセット', cal: 650, p: '高', c: '低', f: '普通' },
-    { name: 'オートミール＆ヨーグルト', cal: 350, p: '普通', c: '普通', f: '低' },
-    { name: 'ヘルシー自炊スープ', cal: 300, p: '普通', c: '低', f: '低' }
-  ];
 
   const proteinBases = {
     water: {
@@ -80,14 +71,12 @@ export default function MealScreen({ onRecordSuccess, dataVersion }) {
     }
   };
 
-  const [activeMainTab, setActiveMainTab] = useState('ai');
+  const [activeMainTab, setActiveMainTab] = useState(initialTab);
   const [analysisChartTab, setAnalysisChartTab] = useState('radar');
   const [showSliders, setShowSliders] = useState(false);
 
   const [recordTime, setRecordTime] = useState(getNowTime());
-  const [mealCategory, setMealCategory] = useState('昼食');
   const [openCategories, setOpenCategories] = useState({ '朝食': false, '昼食': false, '夕食': false, '間食': false });
-  const [selectedImage, setSelectedImage] = useState(null);
   const [imagePreview, setImagePreview] = useState(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analysisResult, setAnalysisResult] = useState(null);
@@ -117,17 +106,19 @@ export default function MealScreen({ onRecordSuccess, dataVersion }) {
   const [isAnalyzingLabel, setIsAnalyzingLabel] = useState(false);
   const [isSavingProtein, setIsSavingProtein] = useState(false);
 
-  const [menuName, setMenuName] = useState('鶏胸肉と玄米定食');
+  const [menuName, setMenuName] = useState('');
   const [calories, setCalories] = useState(500);
   const [proteinLevel, setProteinLevel] = useState('高');
   const [carbsLevel, setCarbsLevel] = useState('普通');
   const [fatLevel, setFatLevel] = useState('低');
-  const [note, setNote] = useState('');
+  const [showManualForm, setShowManualForm] = useState(false);
 
   const [meals, setMeals] = useState([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [message, setMessage] = useState(null);
 
+  const mealBlockedUntil = useRef(0);
+  const isTimeEdited = useRef(false);
   const fileInputRef = useRef(null);
   const nutritionLabelInputRef = useRef(null);
 
@@ -136,6 +127,18 @@ export default function MealScreen({ onRecordSuccess, dataVersion }) {
     fetchMeals();
     fetchMyProtein();
   }, [dataVersion]);
+
+  useEffect(() => {
+    const syncTime = () => {
+      if (!isTimeEdited.current) setRecordTime(getNowTime());
+    };
+    const timer = setInterval(syncTime, 20000);
+    document.addEventListener('visibilitychange', syncTime);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', syncTime);
+    };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -224,17 +227,16 @@ export default function MealScreen({ onRecordSuccess, dataVersion }) {
     const file = e.target.files?.[0];
     if (file) {
       if (imagePreview) revokeImagePreviewUrl(imagePreview);
-      setSelectedImage(file);
       setImagePreview(URL.createObjectURL(file));
       setAnalysisResult(null);
       setMessage(null);
       setRecordTime(getNowTime());
+      handleAnalyzeMeal(file);
     }
   };
 
   const handleClearImage = () => {
     if (imagePreview) revokeImagePreviewUrl(imagePreview);
-    setSelectedImage(null);
     setImagePreview(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -266,17 +268,17 @@ export default function MealScreen({ onRecordSuccess, dataVersion }) {
     };
   };
 
-  const handleAnalyzeMeal = async () => {
-    if (!selectedImage || isAnalyzing) return;
+  const handleAnalyzeMeal = async (file) => {
+    if (!file || isAnalyzing) return;
     setIsAnalyzing(true);
     setMessage(null);
 
     try {
-      const analysis = await analyzeMealImage(selectedImage);
+      const analysis = await analyzeMealImage(file);
       if (!analysis) {
         setMessage({
           type: 'error',
-          text: 'AIで読み取れませんでした（AIの設定がない、通信に失敗した、または写真から読み取れなかった）。メニューの「AI（Gemini）の設定」を確認するか、「手動」タブで入力してください。'
+          text: 'AIで読み取れませんでした（AIの設定がない、通信に失敗した、または写真から読み取れなかった）。メニューの「AI（Gemini）の設定」を確認するか、「手動」タブでメニューを選んでください。'
         });
         return;
       }
@@ -357,6 +359,7 @@ export default function MealScreen({ onRecordSuccess, dataVersion }) {
     } catch {
     }
 
+    setAnalysisResult(null);
     setMessage({ type: 'success', text: `${recordTime}（${adjMealName}）を記録しました！` });
     fetchMeals();
     if (onRecordSuccess) {
@@ -365,57 +368,53 @@ export default function MealScreen({ onRecordSuccess, dataVersion }) {
     setIsSubmitting(false);
   };
 
-  const handleApplyPreset = (p) => {
-    setMenuName(p.name);
-    setCalories(p.cal);
-    setProteinLevel(p.p);
-    setCarbsLevel(p.c);
-    setFatLevel(p.f);
+  const recordMealFields = (fields) => {
+    if (Date.now() < mealBlockedUntil.current) return false;
+    mealBlockedUntil.current = Date.now() + 1000;
+    const id = addMeal(fields, recordTime);
+    setMessage({
+      type: 'success',
+      text: `${recordTime}（${fields.menu_name}）を記録しました！`,
+      undo: () => {
+        removeRecords('meals', [id]);
+        setMessage({ type: 'success', text: '記録を取り消しました' });
+        fetchMeals();
+        if (onRecordSuccess) onRecordSuccess('記録を取り消しました');
+      }
+    });
+    fetchMeals();
+    if (onRecordSuccess) onRecordSuccess('食事を記録しました！');
+    isTimeEdited.current = false;
+    setRecordTime(getNowTime());
+    return true;
   };
 
-  const handleManualSubmit = async (e) => {
+  const handlePresetRecord = (p) => {
+    recordMealFields({
+      menu_name: p.name,
+      calories: p.cal,
+      protein_level: p.p,
+      carbs_level: p.c,
+      fat_level: p.f,
+      ...estimateFromLevels({ protein: p.p, fat: p.f, carbs: p.c }),
+      entry_method: 'preset'
+    });
+  };
+
+  const handleManualSubmit = (e) => {
     e.preventDefault();
-    if (!menuName.trim() || isSubmitting) return;
-    setIsSubmitting(true);
-    setMessage(null);
-
-    const estP = proteinLevel === '高' ? 32 : proteinLevel === '普通' ? 20 : 10;
-    const estF = fatLevel === '低' ? 10 : fatLevel === '普通' ? 18 : 28;
-    const estC = carbsLevel === '低' ? 30 : carbsLevel === '普通' ? 65 : 95;
-
-    const payload = {
-      meal_type: recordTime,
-      meal_time: recordTime,
-      menu_name: menuName,
-      calories: parseInt(calories, 10),
+    const saved = recordMealFields({
+      menu_name: menuName.trim() || mealLabelByTime(recordTime),
+      calories,
       protein_level: proteinLevel,
       carbs_level: carbsLevel,
       fat_level: fatLevel,
-      protein_g: estP,
-      fat_g: estF,
-      carbs_g: estC,
-      image_url: '',
-      note: note
-    };
-
-    appendLocalMeal(payload);
-    setLabelAiResult(null);
-
-    try {
-      await fetch('/api/meals', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-    } catch {
-    }
-
-    setMessage({ type: 'success', text: `${recordTime}（${menuName}）を記録しました！` });
-    fetchMeals();
-    if (onRecordSuccess) {
-      onRecordSuccess('食事を記録しました！');
-    }
-    setIsSubmitting(false);
+      ...estimateFromLevels({ protein: proteinLevel, fat: fatLevel, carbs: carbsLevel }),
+      entry_method: 'manual'
+    });
+    if (!saved) return;
+    setMenuName('');
+    setShowManualForm(false);
   };
 
   const handleNutritionLabelChange = async (e) => {
@@ -630,7 +629,7 @@ export default function MealScreen({ onRecordSuccess, dataVersion }) {
   const todayMealsList = meals.filter(
     (m) => m.log_date === todayStr || (m.timestamp && m.timestamp.startsWith(todayStr))
   );
-  const activeSummaryMeals = todayMealsList.length > 0 ? todayMealsList : meals.slice(0, 3);
+  const activeSummaryMeals = todayMealsList;
   const sumCalories = activeSummaryMeals.reduce((acc, m) => acc + (m.calories || 0), 0);
   const sumProtein = Math.round(activeSummaryMeals.reduce((acc, m) => acc + (m.protein_g || 0), 0) * 10) / 10;
   const sumFat = Math.round(activeSummaryMeals.reduce((acc, m) => acc + (m.fat_g || 0), 0) * 10) / 10;
@@ -649,19 +648,27 @@ export default function MealScreen({ onRecordSuccess, dataVersion }) {
           <input
             type="time"
             value={recordTime}
-            onChange={(e) => setRecordTime(e.target.value)}
+            onChange={(e) => {
+              isTimeEdited.current = true;
+              setRecordTime(e.target.value);
+            }}
             className="bg-transparent text-xs font-bold text-slate-900 focus:outline-none cursor-pointer"
           />
         </div>
       </header>
 
       {message && (
-        <div className={`p-3 rounded-xl text-[11px] font-bold text-center transition-all shadow-xs ${
+        <div className={`sticky top-0 z-20 p-3 rounded-xl text-[11px] font-bold text-center transition-all shadow-xs ${
           message.type === 'success'
             ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
             : 'bg-rose-50 text-rose-800 border border-rose-200'
         }`}>
-          {message.text}
+          <span>{message.text}</span>
+          {message.undo && (
+            <button type="button" onClick={message.undo} className="ml-2.5 text-[11px] font-bold text-slate-600 bg-white border border-slate-200 rounded-xl px-2.5 py-1 cursor-pointer">
+              取り消す
+            </button>
+          )}
         </div>
       )}
 
@@ -812,7 +819,8 @@ export default function MealScreen({ onRecordSuccess, dataVersion }) {
                   </svg>
                 </div>
                 <span className="text-xs font-bold text-slate-900">食事の写真を撮影または選択</span>
-                <span className="text-[10px] text-slate-500">AIがカロリーとPFCを推定します（写真はGoogleのGeminiに送られます）</span>
+                <span className="text-[10px] text-slate-500">写真を選ぶと、確認なしですぐにGoogleのGeminiへ送り、カロリーとPFCを推定します</span>
+                <span className="text-[10px] text-slate-600 px-3 leading-relaxed">顔や、人に知られたくないものが写った写真は選ばないでください（無料のキーでは、Googleの人が見ることがあります）。先にメニューの「AI（Gemini）の設定」が必要です</span>
               </button>
             ) : (
               <div className="space-y-2.5">
@@ -822,31 +830,13 @@ export default function MealScreen({ onRecordSuccess, dataVersion }) {
                     alt="食事プレビュー"
                     className="w-full h-auto object-cover max-h-40"
                   />
-                  <button
-                    type="button"
-                    onClick={handleClearImage}
-                    className="absolute top-2 right-2 bg-black/65 hover:bg-black/85 text-white rounded-lg px-2.5 py-1 text-[10px] font-bold transition-colors cursor-pointer"
-                  >
-                    ✕ 変更
-                  </button>
                 </div>
 
-                {!analysisResult && (
-                  <button
-                    type="button"
-                    disabled={isAnalyzing}
-                    onClick={handleAnalyzeMeal}
-                    className="w-full py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-bold rounded-xl shadow-md shadow-emerald-500/20 transition-all text-xs flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
-                  >
-                    {isAnalyzing ? (
-                      <>
-                        <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                        <span>AIが栄養素を分析中...</span>
-                      </>
-                    ) : (
-                      <span>AIで栄養バランスを分析する（解析後に画像破棄）</span>
-                    )}
-                  </button>
+                {isAnalyzing && (
+                  <div role="status" className="w-full py-2.5 bg-emerald-600 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-2">
+                    <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    <span>写真をGoogleのGeminiに送って分析中...</span>
+                  </div>
                 )}
               </div>
             )}
@@ -962,6 +952,15 @@ export default function MealScreen({ onRecordSuccess, dataVersion }) {
                     )}
                   </div>
 
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={handleSaveAnalysis}
+                    className="w-full py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-bold rounded-xl shadow-md shadow-emerald-500/20 transition-all text-xs flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                  >
+                    {isSubmitting ? '保存中...' : `この内容で食事を保存する（${recordTime}）`}
+                  </button>
+
                   <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-200/80 space-y-2">
                     <div className="grid grid-cols-2 gap-1 bg-slate-200/70 p-0.5 rounded-lg">
                       <button
@@ -1040,14 +1039,6 @@ export default function MealScreen({ onRecordSuccess, dataVersion }) {
                     )}
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={isSubmitting}
-                    onClick={handleSaveAnalysis}
-                    className="w-full py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-bold rounded-xl shadow-md shadow-emerald-500/20 transition-all text-xs flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
-                  >
-                    {isSubmitting ? '保存中...' : `この内容で食事を保存する（${recordTime}）`}
-                  </button>
                 </div>
               );
             })()}
@@ -1062,7 +1053,7 @@ export default function MealScreen({ onRecordSuccess, dataVersion }) {
                 <span className="text-[10px] font-bold text-emerald-700">🔒 解析後、端末内の元画像は破棄（写真はGoogleのGeminiに送信）</span>
               </div>
               <p className="text-[10px] text-slate-600">
-                プロテインや市販食品の裏面「栄養成分表示」を撮影すると、カロリー・P・F・Cを自動抽出します。
+                プロテインや市販食品の裏面「栄養成分表示」を撮影・選択すると、すぐにGoogleのGeminiへ送り、カロリー・P・F・Cを読み取ります。
               </p>
               <input
                 ref={nutritionLabelInputRef}
@@ -1204,52 +1195,39 @@ export default function MealScreen({ onRecordSuccess, dataVersion }) {
         )}
 
         {activeMainTab === 'manual' && (
+          <div className="space-y-2.5">
+            <p className="text-[10px] text-slate-500 leading-relaxed">押すと、上の時刻でそのまま記録します（カロリーなどはおおよその目安です）</p>
+            {[
+              { title: 'よく食べるもの', list: getFrequentMeals(4), onPick: (m) => recordMealFields({ ...m, entry_method: 'repeat', note: '' }), name: (m) => m.menu_name, cal: (m) => m.calories },
+              { title: '定番メニュー', list: MEAL_PRESETS, onPick: handlePresetRecord, name: (p) => p.name, cal: (p) => p.cal }
+            ].filter((g) => g.list.length > 0).map((g) => (
+              <div key={g.title} className="space-y-2.5">
+                <span className="text-[11px] font-bold text-slate-700 block">{g.title}</span>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {g.list.map((m) => (
+                    <button
+                      key={g.name(m)}
+                      type="button"
+                      onClick={() => g.onPick(m)}
+                      className="text-left bg-slate-50 hover:bg-emerald-50 rounded-xl p-3.5 border border-slate-200/80 cursor-pointer min-w-0"
+                    >
+                      <span className="text-[11px] font-bold text-slate-900 leading-tight block break-words">{g.name(m)}</span>
+                      <span className="text-[10px] font-bold text-emerald-700 block mt-0.5 tabular-nums">{g.cal(m) || 0}kcal ＋</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+            <button
+              type="button"
+              aria-expanded={showManualForm}
+              onClick={() => setShowManualForm((v) => !v)}
+              className="w-full py-2.5 rounded-xl bg-white border border-slate-200 text-[11px] font-bold text-slate-700 cursor-pointer"
+            >
+              {showManualForm ? '閉じる ▲' : 'ここにない食事を、だいたいの量で記録する ▼'}
+            </button>
+          {showManualForm && (
           <form onSubmit={handleManualSubmit} className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200/80">
-              <span className="text-xs font-bold text-slate-700 shrink-0">食事区分</span>
-              <select
-                value={mealCategory}
-                onChange={(e) => setMealCategory(e.target.value)}
-                className="bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-xs font-bold text-slate-900 focus:outline-none cursor-pointer"
-              >
-                <option value="朝食">☀️ 朝食</option>
-                <option value="昼食">🍱 昼食</option>
-                <option value="夕食">🌙 夕食</option>
-                <option value="間食">☕ 間食・補食</option>
-              </select>
-            </div>
-
-            <div className="flex items-center justify-between gap-2 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200/80">
-              <span className="text-xs font-bold text-slate-700 shrink-0">定番プリセット</span>
-              <select
-                onChange={(e) => {
-                  const p = quickMealPresets.find((x) => x.name === e.target.value);
-                  if (p) handleApplyPreset(p);
-                }}
-                defaultValue=""
-                className="bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-xs font-bold text-slate-900 focus:outline-none max-w-[200px] truncate cursor-pointer"
-              >
-                <option value="" disabled>メニューを選択...</option>
-                {quickMealPresets.map((p, idx) => (
-                  <option key={idx} value={p.name}>
-                    {p.name} ({p.cal}kcal)
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex items-center justify-between gap-2 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200/80">
-              <label className="text-xs font-bold text-slate-700 shrink-0">メニュー名</label>
-              <input
-                type="text"
-                value={menuName}
-                onChange={(e) => setMenuName(e.target.value)}
-                placeholder="例: サラダチキン定食"
-                className="w-48 bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-xs font-bold text-slate-900 text-right focus:outline-none focus:border-emerald-500"
-                required
-              />
-            </div>
-
             <div className="grid grid-cols-2 gap-2">
               <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-200/80">
                 <div className="flex justify-between items-center mb-1">
@@ -1341,13 +1319,13 @@ export default function MealScreen({ onRecordSuccess, dataVersion }) {
             </div>
 
             <div className="flex items-center justify-between gap-2 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200/80">
-              <label className="text-xs font-bold text-slate-700 shrink-0">メモ</label>
+              <label className="text-[11px] font-bold text-slate-700 shrink-0">名前（なくてもOK）</label>
               <input
                 type="text"
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="任意メモ"
-                className="w-48 bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-xs text-slate-900 text-right focus:outline-none"
+                value={menuName}
+                onChange={(e) => setMenuName(e.target.value)}
+                placeholder={`空なら「${mealLabelByTime(recordTime)}」`}
+                className="w-40 min-w-0 bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-xs font-bold text-slate-900 text-right focus:outline-none focus:border-emerald-500"
               />
             </div>
 
@@ -1356,9 +1334,11 @@ export default function MealScreen({ onRecordSuccess, dataVersion }) {
               disabled={isSubmitting}
               className="w-full py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-bold rounded-xl shadow-md shadow-emerald-500/20 text-xs flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer transition-all"
             >
-              {isSubmitting ? '保存中...' : '手動で食事記録を保存する'}
+              {isSubmitting ? '保存中...' : 'この量で記録する'}
             </button>
           </form>
+          )}
+          </div>
         )}
 
         {activeMainTab === 'history' && (

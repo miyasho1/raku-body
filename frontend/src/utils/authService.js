@@ -61,19 +61,28 @@ export function getUserStorageKey(keyType, specificUid = null) {
   return `raku_user_${uid}_${keyType}`;
 }
 
+function parseStored(raw) {
+  try {
+    return JSON.parse(raw);
+  } catch (error) {
+    if (/^\s*[[{]/.test(raw)) throw error;
+    return raw;
+  }
+}
+
 export function getUserStorageData(keyType, defaultVal = []) {
   const uid = getActiveUserId();
   const userKey = getUserStorageKey(keyType, uid);
   try {
     const raw = localStorage.getItem(userKey);
     if (raw !== null) {
-      return JSON.parse(raw);
+      return parseStored(raw);
     }
     if (uid === 'guest') {
       const legacyKey = `raku_demo_${keyType}`;
       const legacyRaw = localStorage.getItem(legacyKey);
       if (legacyRaw !== null) {
-        return JSON.parse(legacyRaw);
+        return parseStored(legacyRaw);
       }
     }
   } catch {
@@ -129,7 +138,9 @@ export function clearGuestSessionData() {
     'body_ideal',
     'profile_basic',
     'profile_done',
-    'onboarding_done'
+    'onboarding_done',
+    'chat_answers',
+    'chat_log'
   ];
   dataTypes.forEach((t) => {
     try {

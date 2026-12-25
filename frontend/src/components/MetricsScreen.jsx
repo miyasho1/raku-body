@@ -1,16 +1,16 @@
 import React, { useState, useEffect } from 'react';
 import WheelPicker from './WheelPicker';
 import { getUserStorageData, setUserStorageData } from '../utils/authService';
+import { getLatestBodyFat, getLatestWeight } from '../utils/records';
 
 export default function MetricsScreen({ onRecordSuccess, dataVersion }) {
   const [activeTab, setActiveTab] = useState('record');
   const [metrics, setMetrics] = useState([]);
-  const [meals, setMeals] = useState([]);
-  const [workouts, setWorkouts] = useState([]);
   const [weightInt, setWeightInt] = useState(64);
   const [weightDec, setWeightDec] = useState(7);
   const [fatInt, setFatInt] = useState(20);
   const [fatDec, setFatDec] = useState(5);
+  const [recordFat, setRecordFat] = useState(false);
   const [selectedType, setSelectedType] = useState('weight');
   const [timeRange, setTimeRange] = useState('7d');
   const [activePoint, setActivePoint] = useState(null);
@@ -24,41 +24,7 @@ export default function MetricsScreen({ onRecordSuccess, dataVersion }) {
   useEffect(() => {
     fetchMetrics();
     fetchLatestMetric();
-    fetchActivityContext();
   }, [dataVersion]);
-
-  const fetchActivityContext = async () => {
-    let loadedMeals = [];
-    let loadedWorkouts = [];
-    try {
-      const [mRes, wRes] = await Promise.all([fetch('/api/meals'), fetch('/api/workouts')]);
-      if (mRes.ok) {
-        const mData = await mRes.json();
-        loadedMeals = mData.meals || [];
-      }
-      if (wRes.ok) {
-        const wData = await wRes.json();
-        loadedWorkouts = wData.workouts || [];
-      }
-    } catch {
-    }
-    if (loadedMeals.length === 0) {
-      try {
-        const rawM = getUserStorageData('meals', []);
-        if (rawM && rawM.length > 0) loadedMeals = rawM;
-      } catch {
-      }
-    }
-    if (loadedWorkouts.length === 0) {
-      try {
-        const rawW = getUserStorageData('workouts', []);
-        if (rawW && rawW.length > 0) loadedWorkouts = rawW;
-      } catch {
-      }
-    }
-    setMeals(loadedMeals);
-    setWorkouts(loadedWorkouts);
-  };
 
   const fetchMetrics = async () => {
     try {
@@ -101,15 +67,17 @@ export default function MetricsScreen({ onRecordSuccess, dataVersion }) {
     } catch {
     }
     try {
-      const list = getUserStorageData('metrics', []);
-      if (list && Array.isArray(list) && list.length > 0) {
-        const latest = list[list.length - 1];
-        setWeightInt(Math.floor(latest.weight));
-        setWeightDec(Math.round((latest.weight % 1) * 10));
-        if (latest.body_fat) {
-          setFatInt(Math.floor(latest.body_fat));
-          setFatDec(Math.round((latest.body_fat % 1) * 10));
-        }
+      const latest = getLatestWeight();
+      if (latest) {
+        const tenths = Math.round(Number(latest.weight) * 10);
+        setWeightInt(Math.floor(tenths / 10));
+        setWeightDec(tenths % 10);
+      }
+      const fat = getLatestBodyFat();
+      if (fat) {
+        const tenths = Math.round(fat * 10);
+        setFatInt(Math.floor(tenths / 10));
+        setFatDec(tenths % 10);
       }
     } catch {
     }
@@ -117,6 +85,7 @@ export default function MetricsScreen({ onRecordSuccess, dataVersion }) {
 
   const currentWeightVal = parseFloat(`${weightInt}.${weightDec}`);
   const currentFatVal = parseFloat(`${fatInt}.${fatDec}`);
+  const shownFat = recordFat ? currentFatVal : getLatestBodyFat();
 
   const [height, setHeight] = useState(() => {
     const saved = localStorage.getItem('raku_body_height') || localStorage.getItem('raku_user_height');
@@ -161,6 +130,7 @@ export default function MetricsScreen({ onRecordSuccess, dataVersion }) {
     setIsSubmitting(true);
     setMessage(null);
 
+    const fatField = recordFat ? { body_fat: currentFatVal } : {};
     const d = new Date();
     const todayStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
@@ -169,9 +139,9 @@ export default function MetricsScreen({ onRecordSuccess, dataVersion }) {
       const list = Array.isArray(cached) ? cached : [];
       const existingIdx = list.findIndex((item) => item.date === todayStr);
       if (existingIdx >= 0) {
-        list[existingIdx] = { ...list[existingIdx], weight: currentWeightVal, body_fat: currentFatVal };
+        list[existingIdx] = { ...list[existingIdx], weight: currentWeightVal, ...fatField, source: 'manual' };
       } else {
-        list.push({ id: `metric_${Date.now()}`, date: todayStr, weight: currentWeightVal, body_fat: currentFatVal });
+        list.push({ id: `metric_${Date.now()}`, date: todayStr, weight: currentWeightVal, ...fatField });
       }
       setUserStorageData('metrics', list);
     } catch {
@@ -185,16 +155,16 @@ export default function MetricsScreen({ onRecordSuccess, dataVersion }) {
         },
         body: JSON.stringify({
           weight: currentWeightVal,
-          body_fat: currentFatVal,
+          ...fatField
         }),
       });
     } catch {
     }
 
-    setMessage({ type: 'success', text: `記録しました！（${currentWeightVal}kg / ${currentFatVal}%）` });
+    setMessage({ type: 'success', text: `記録しました！（${currentWeightVal}kg${recordFat ? ` / ${currentFatVal}%` : ''}）` });
     await fetchMetrics();
     if (onRecordSuccess) {
-      onRecordSuccess('体重・体脂肪率を記録しました！');
+      onRecordSuccess(recordFat ? '体重・体脂肪率を記録しました！' : '体重を記録しました！');
     }
     setIsSubmitting(false);
   };
@@ -215,70 +185,52 @@ export default function MetricsScreen({ onRecordSuccess, dataVersion }) {
     ? (sortedAllMetrics[sortedAllMetrics.length - 1].weight - sortedAllMetrics[sortedAllMetrics.length - 2].weight).toFixed(1)
     : null;
 
+  const hasTargetWeight = parseFloat(localStorage.getItem('raku_target_weight') || '') > 0;
   const targetWeightGoal = parseFloat(localStorage.getItem('raku_target_weight') || '62.0') || 62.0;
 
-  const recent7Meals = meals.slice(0, 28);
-  const mealDaysCount = new Set(recent7Meals.map((m) => m.log_date || m.timestamp?.slice(0, 10))).size || 1;
-  const avgDailyIntake = recent7Meals.length > 0
-    ? Math.round(recent7Meals.reduce((acc, m) => acc + (m.calories || 0), 0) / mealDaysCount)
-    : 1680;
-  const avgDailyWorkoutBurn = workouts.length > 0
-    ? Math.round((workouts.slice(0, 7).reduce((acc, w) => acc + (w.sets || 3) * 18 + (w.duration_minutes || 15) * 4, 0)) / 7)
-    : 140;
-  const estimatedTdee = Math.round(currentWeightVal * 29 + avgDailyWorkoutBurn);
-  const dailyCalorieBalance = avgDailyIntake - estimatedTdee;
-
-  let dailyWeightSlope = dailyCalorieBalance / 7200;
-  if (sortedAllMetrics.length >= 2) {
-    const firstM = sortedAllMetrics[Math.max(0, sortedAllMetrics.length - 7)];
-    const lastM = sortedAllMetrics[sortedAllMetrics.length - 1];
-    const spanDays = Math.max(1, sortedAllMetrics.slice(-7).length - 1);
-    const observedSlope = (lastM.weight - firstM.weight) / spanDays;
-    dailyWeightSlope = observedSlope * 0.45 + (dailyCalorieBalance / 7200) * 0.55;
-  }
-  dailyWeightSlope = Math.max(-0.12, Math.min(-0.02, dailyWeightSlope));
+  const slopeSource = sortedAllMetrics.slice(-7);
+  const slopeDays = slopeSource.length >= 2
+    ? Math.round((new Date(slopeSource[slopeSource.length - 1].date) - new Date(slopeSource[0].date)) / 86400000)
+    : 0;
+  const canPredict = slopeDays >= 1;
+  const dailyWeightSlope = canPredict
+    ? Math.max(-0.1, Math.min(0.1, (slopeSource[slopeSource.length - 1].weight - slopeSource[0].weight) / slopeDays))
+    : 0;
 
   const baseWeightForSim = sortedAllMetrics.length > 0 ? sortedAllMetrics[sortedAllMetrics.length - 1].weight : currentWeightVal;
-  const baseFatForSim = sortedAllMetrics.length > 0 && sortedAllMetrics[sortedAllMetrics.length - 1].body_fat
-    ? sortedAllMetrics[sortedAllMetrics.length - 1].body_fat
-    : currentFatVal;
+  const predWeight14d = Number(Math.max(30, baseWeightForSim + dailyWeightSlope * 14).toFixed(1));
+  const predWeight30d = Number(Math.max(30, baseWeightForSim + dailyWeightSlope * 30).toFixed(1));
+  const predWeight90d = Number(Math.max(30, baseWeightForSim + dailyWeightSlope * 90).toFixed(1));
 
-  const predWeight14d = Number(Math.max(42, baseWeightForSim + dailyWeightSlope * 14).toFixed(1));
-  const predWeight30d = Number(Math.max(42, baseWeightForSim + dailyWeightSlope * 30).toFixed(1));
-  const predWeight90d = Number(Math.max(42, baseWeightForSim + dailyWeightSlope * 90).toFixed(1));
-
-  const dailyFatSlope = dailyWeightSlope * 0.85;
-  const predFat14d = Number(Math.max(6, baseFatForSim + dailyFatSlope * 14).toFixed(1));
-  const predFat30d = Number(Math.max(6, baseFatForSim + dailyFatSlope * 30).toFixed(1));
-  const predFat90d = Number(Math.max(6, baseFatForSim + dailyFatSlope * 90).toFixed(1));
-
-  const remainingToGoalKg = Math.max(0, baseWeightForSim - targetWeightGoal);
-  const daysToGoal = remainingToGoalKg <= 0.1
+  const gapToGoalKg = baseWeightForSim - targetWeightGoal;
+  const isGoalReached = Math.abs(gapToGoalKg) <= 0.1;
+  const isMovingToGoal = (gapToGoalKg > 0 && dailyWeightSlope < -0.005) || (gapToGoalKg < 0 && dailyWeightSlope > 0.005);
+  const daysToGoal = isGoalReached || !isMovingToGoal
     ? 0
-    : Math.min(365, Math.max(1, Math.round(remainingToGoalKg / Math.abs(dailyWeightSlope))));
+    : Math.max(1, Math.round(Math.abs(gapToGoalKg) / Math.abs(dailyWeightSlope)));
   const goalDateObj = new Date();
   goalDateObj.setDate(goalDateObj.getDate() + daysToGoal);
   const goalDateStr = `${goalDateObj.getMonth() + 1}月${goalDateObj.getDate()}日頃`;
 
-  const futureForecastNodes = [
+  const futureForecastNodes = !canPredict || selectedType !== 'weight' ? [] : [
     {
       date: '+14日予想',
       shortLabel: '+14日',
-      val: selectedType === 'weight' ? predWeight14d : predFat14d,
+      val: predWeight14d,
       isForecast: true
     },
     {
       date: '+30日(1ヶ月後)',
       shortLabel: '+30日',
-      val: selectedType === 'weight' ? predWeight30d : predFat30d,
+      val: predWeight30d,
       isForecast: true
     }
   ];
 
-  const actualNodes = filtered.map((d) => ({
+  const actualNodes = filtered.filter((d) => selectedType === 'weight' || d.body_fat).map((d) => ({
     date: d.date,
     shortLabel: d.date ? d.date.slice(5) : '',
-    val: selectedType === 'weight' ? d.weight : d.body_fat || currentFatVal,
+    val: selectedType === 'weight' ? d.weight : d.body_fat,
     isForecast: false
   }));
 
@@ -321,14 +273,14 @@ export default function MetricsScreen({ onRecordSuccess, dataVersion }) {
 
   const bmiInfo = getBmiInfo(currentWeightVal, height);
   const diffToGoal = (currentWeightVal - targetWeightGoal).toFixed(1);
-  const leanMassKg = (currentWeightVal * (1 - currentFatVal / 100)).toFixed(1);
+  const leanMassKg = shownFat ? (currentWeightVal * (1 - shownFat / 100)).toFixed(1) : '-';
 
   return (
     <div className="flex flex-col space-y-3.5 pb-3">
       <header className="flex items-center justify-between px-0.5">
         <div>
-          <h1 className="text-base font-extrabold text-slate-900 leading-tight">身体計測・未来予測</h1>
-          <p className="text-[10px] text-slate-500">体重・体脂肪率・目標達成シミュレーション</p>
+          <h1 className="text-base font-extrabold text-slate-900 leading-tight">体重の記録と推移</h1>
+          <p className="text-[10px] text-slate-500">体重・体脂肪率・目標までの目安</p>
         </div>
         <button
           type="button"
@@ -368,7 +320,7 @@ export default function MetricsScreen({ onRecordSuccess, dataVersion }) {
         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-3.5 flex flex-col justify-between space-y-1.5">
           <span className="text-[10px] font-bold text-slate-500">体脂肪率</span>
           <div className="flex items-baseline gap-0.5">
-            <span className="text-lg font-black text-slate-900 tabular-nums leading-none">{currentFatVal}</span>
+            <span className="text-lg font-black text-slate-900 tabular-nums leading-none">{shownFat || '-'}</span>
             <span className="text-[10px] font-bold text-slate-500">%</span>
           </div>
           <span className="text-[9px] font-bold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded-lg text-center truncate">
@@ -409,13 +361,13 @@ export default function MetricsScreen({ onRecordSuccess, dataVersion }) {
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
-            📈 推移＆未来予測グラフ
+            📈 推移グラフ
           </button>
         </div>
 
         {activeTab === 'record' ? (
           <form onSubmit={handleSubmit} className="space-y-3">
-            <div className="grid grid-cols-2 gap-3">
+            <div className={`grid gap-3 ${recordFat ? 'grid-cols-2' : 'grid-cols-1'}`}>
               <div className="bg-slate-50 rounded-xl p-3 border border-slate-200/80 flex flex-col items-center space-y-2">
                 <div className="w-full flex items-center justify-between px-0.5">
                   <span className="text-[11px] font-bold text-slate-700">体重 (kg)</span>
@@ -451,6 +403,7 @@ export default function MetricsScreen({ onRecordSuccess, dataVersion }) {
                 </div>
               </div>
 
+              {recordFat && (
               <div className="bg-slate-50 rounded-xl p-3 border border-slate-200/80 flex flex-col items-center space-y-2">
                 <div className="w-full flex items-center justify-between px-0.5">
                   <span className="text-[11px] font-bold text-slate-700">体脂肪率 (%)</span>
@@ -485,14 +438,23 @@ export default function MetricsScreen({ onRecordSuccess, dataVersion }) {
                   </div>
                 </div>
               </div>
+              )}
             </div>
+
+            <button
+              type="button"
+              onClick={() => setRecordFat((v) => !v)}
+              className="w-full py-2 rounded-xl bg-white border border-slate-200 text-[11px] font-bold text-slate-600 cursor-pointer"
+            >
+              {recordFat ? '体脂肪率は記録しない' : '＋ 体脂肪率も記録する（測れる人だけ）'}
+            </button>
 
             <button
               type="submit"
               disabled={isSubmitting}
               className="w-full py-2.5 bg-gradient-to-r from-teal-600 to-cyan-600 hover:from-teal-700 hover:to-cyan-700 text-white font-bold rounded-xl shadow-md shadow-teal-500/20 transition-all text-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
             >
-              {isSubmitting ? '保存中...' : `本日の計測データを保存する（${currentWeightVal}kg / ${currentFatVal}%）`}
+              {isSubmitting ? '保存中...' : `本日の計測データを保存する（${currentWeightVal}kg${recordFat ? ` / ${currentFatVal}%` : ''}）`}
             </button>
           </form>
         ) : (
@@ -546,10 +508,12 @@ export default function MetricsScreen({ onRecordSuccess, dataVersion }) {
                     <span className="w-3 h-0.5 bg-teal-600 inline-block rounded" />
                     実績推移
                   </span>
-                  <span className="flex items-center gap-1 font-bold text-indigo-600">
-                    <span className="w-3 h-0.5 border-b-2 border-dashed border-indigo-500 inline-block" />
-                    AI未来予測ライン
-                  </span>
+                  {futureForecastNodes.length > 0 && (
+                    <span className="flex items-center gap-1 font-bold text-indigo-600">
+                      <span className="w-3 h-0.5 border-b-2 border-dashed border-indigo-500 inline-block" />
+                      この調子のときの目安
+                    </span>
+                  )}
                 </div>
                 <span className="font-bold text-slate-500">タップで数値詳細</span>
               </div>
@@ -647,36 +611,34 @@ export default function MetricsScreen({ onRecordSuccess, dataVersion }) {
       </section>
 
       <section className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-sm space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2.5">
           <div>
-            <h2 className="text-xs font-extrabold text-slate-800">🔮 AI未来体重・体脂肪予測シミュレーション</h2>
+            <h2 className="text-xs font-extrabold text-slate-800">🔮 この調子で続けたときの体重の目安</h2>
             <p className="text-[10px] text-slate-500 mt-0.5">
-              1日平均収支 {dailyCalorieBalance > 0 ? `+${dailyCalorieBalance}` : dailyCalorieBalance}kcal ペース維持時
+              直近（最大7回分）の体重の変わり方から計算した、アプリ独自の目安です。変化は1日0.1kgまでとして計算しています。記録が少ないうちは、大きくずれることがあります
             </p>
           </div>
-          <span className="text-[10px] font-extrabold text-indigo-700 bg-indigo-50 px-2.5 py-1 rounded-xl border border-indigo-200/80">
-            目標 {targetWeightGoal.toFixed(1)}kg
+          <span className="shrink-0 text-[10px] font-extrabold text-indigo-700 bg-indigo-50 px-2.5 py-1 rounded-xl border border-indigo-200/80">
+            目標 {hasTargetWeight ? `${targetWeightGoal.toFixed(1)}kg` : '未設定'}
           </span>
         </div>
 
         <div className="grid grid-cols-3 gap-2.5 text-center">
           <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-200/70">
             <span className="text-[9px] font-bold text-slate-500 block">1ヶ月後(+30日)</span>
-            <span className="text-sm font-black text-indigo-700 tabular-nums block mt-0.5">{predWeight30d}kg</span>
-            <span className="text-[9px] font-bold text-slate-500 block">体脂肪 {predFat30d}%</span>
+            <span className="text-sm font-black text-indigo-700 tabular-nums block mt-0.5">{canPredict ? `${predWeight30d}kg` : '-'}</span>
           </div>
           <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-200/70">
             <span className="text-[9px] font-bold text-slate-500 block">3ヶ月後(+90日)</span>
-            <span className="text-sm font-black text-blue-700 tabular-nums block mt-0.5">{predWeight90d}kg</span>
-            <span className="text-[9px] font-bold text-slate-500 block">体脂肪 {predFat90d}%</span>
+            <span className="text-sm font-black text-blue-700 tabular-nums block mt-0.5">{canPredict ? `${predWeight90d}kg` : '-'}</span>
           </div>
           <div className="bg-emerald-50/70 rounded-xl p-2.5 border border-emerald-200/80">
             <span className="text-[9px] font-bold text-emerald-800 block">目標到達予想</span>
             <span className="text-sm font-black text-emerald-700 tabular-nums block mt-0.5">
-              {daysToGoal === 0 ? '達成済！' : `約${daysToGoal}日後`}
+              {!hasTargetWeight || !canPredict ? '-' : isGoalReached ? '到達' : !isMovingToGoal ? '-' : daysToGoal > 365 ? '1年以上先' : `約${daysToGoal}日後`}
             </span>
             <span className="text-[9px] font-bold text-emerald-700 block">
-              {daysToGoal === 0 ? 'キープ推奨' : goalDateStr}
+              {!hasTargetWeight ? '目標を決めると出ます' : !canPredict ? '体重を2日記録すると出ます' : isGoalReached ? '目標の体重です' : !isMovingToGoal ? '今の変わり方では計算できません' : daysToGoal > 365 ? '' : goalDateStr}
             </span>
           </div>
         </div>
@@ -685,7 +647,7 @@ export default function MetricsScreen({ onRecordSuccess, dataVersion }) {
           <div className="bg-slate-50 rounded-lg py-1.5 px-2 border border-slate-200/60">
             <span className="text-[9px] text-slate-500 block">目標との差</span>
             <span className="text-xs font-black text-slate-800 tabular-nums">
-              {parseFloat(diffToGoal) > 0 ? `+${diffToGoal}` : diffToGoal}kg
+              {!hasTargetWeight ? '-' : `${parseFloat(diffToGoal) > 0 ? '+' : ''}${diffToGoal}kg`}
             </span>
           </div>
           <div className="bg-slate-50 rounded-lg py-1.5 px-2 border border-slate-200/60">

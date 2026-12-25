@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Navigation from './components/Navigation';
 import HomeScreen from './components/HomeScreen';
 import MetricsScreen from './components/MetricsScreen';
@@ -6,6 +6,7 @@ import AnalyticsScreen from './components/AnalyticsScreen';
 import HomeWorkoutScreen from './components/HomeWorkoutScreen';
 import GymWorkoutScreen from './components/GymWorkoutScreen';
 import BodyAnalysisScreen from './components/BodyAnalysisScreen';
+import ChatScreen from './components/ChatScreen';
 import MealScreen from './components/MealScreen';
 import WorkoutHubScreen from './components/WorkoutHubScreen';
 import LoginScreen from './components/LoginScreen';
@@ -14,6 +15,7 @@ import ProfileSetup from './components/ProfileSetup';
 import AiAndBackupSettings from './components/AiAndBackupSettings';
 import AdminScreen from './components/AdminScreen';
 import HealthLinkSettings from './components/HealthLinkSettings';
+import NumberSelect, { Stepper } from './components/NumberSelect';
 import HealthImportPage, { readHealthImportParams } from './components/HealthImportPage';
 import AccountAuth from './components/AccountAuth';
 import { finishServerLogin } from './utils/accountLink';
@@ -21,6 +23,7 @@ import { isServerConfigured } from './utils/serverSync';
 import { pullHealthImports } from './utils/healthSync';
 import { GOAL_OPTIONS, getSavedGoal, saveGoal, goalLabel } from './utils/goals';
 import { refreshServerUser, signOutServer, flushPending } from './utils/serverSync';
+import { getActivityStatus, todayStr } from './utils/records';
 import { setStoredGeminiKey } from './utils/geminiAnalyzer';
 import { seedOneWeekDemoData, resetAllAppData } from './utils/demoData';
 import {
@@ -34,12 +37,11 @@ import {
 
 export default function App() {
   const [authUser, setAuthUser] = useState(() => getCurrentAuthUser());
-  const [activeTab, setActiveTab] = useState('home');
-  const [streakDays, setStreakDays] = useState(() => {
-    const savedStreak = getUserStorageData('streak', 0);
-    return parseInt(savedStreak, 10) || 0;
-  });
-  const [isLoggedToday, setIsLoggedToday] = useState(false);
+  const [activeTab, setActiveTab] = useState(() => (window.location.hash === '#chat' ? 'chat' : 'home'));
+  const [streakDays, setStreakDays] = useState(() => getActivityStatus().streak);
+  const [isLoggedToday, setIsLoggedToday] = useState(() => getActivityStatus().exercisedToday);
+  const lastSeenDateRef = useRef(todayStr());
+  const [mealInitialTab, setMealInitialTab] = useState('ai');
   const [logs, setLogs] = useState([]);
   const [dataVersion, setDataVersion] = useState(0);
   const [isSeedingDemo, setIsSeedingDemo] = useState(false);
@@ -79,6 +81,7 @@ export default function App() {
     const updateTime = () => {
       const now = new Date();
       setCurrentTimeStr(`${now.getHours()}:${String(now.getMinutes()).padStart(2, '0')}`);
+      refreshIfDateChanged();
     };
     updateTime();
     const timer = setInterval(updateTime, 10000);
@@ -87,6 +90,11 @@ export default function App() {
 
   const getBreadcrumbs = () => {
     switch (activeTab) {
+      case 'chat':
+        return [
+          { label: 'ホーム', tab: 'home' },
+          { label: 'チャットで記録', tab: null }
+        ];
       case 'body-analysis':
         return [
           { label: 'ホーム', tab: 'home' },
@@ -139,8 +147,9 @@ export default function App() {
 
   useEffect(() => {
     if (authUser?.authProvider !== 'server') return;
-    refreshServerUser().then((u) => {
-      if (!u) {
+    refreshServerUser(authUser).then(({ status, user: u }) => {
+      if (status === 'offline') return;
+      if (status !== 'ok') {
         clearAuthUserSession();
         setAuthUser(null);
         return;
@@ -157,7 +166,9 @@ export default function App() {
   useEffect(() => {
     const onVisible = () => {
       const u = getCurrentAuthUser();
-      if (document.visibilityState !== 'visible' || !u || u.authProvider !== 'server') return;
+      if (document.visibilityState !== 'visible' || !u) return;
+      refreshIfDateChanged();
+      if (u.authProvider !== 'server') return;
       pullHealthImports(u.uid).then((r) => {
         if (r && r.ok) setDataVersion((v) => v + 1);
       }).catch(() => {});
@@ -177,6 +188,25 @@ export default function App() {
       }
     } catch {
     }
+  };
+
+  const applyActivityStatus = () => {
+    const status = getActivityStatus();
+    setStreakDays(status.streak);
+    setIsLoggedToday(status.exercisedToday);
+    setUserStorageData('streak', String(status.streak));
+  };
+
+  const refreshIfDateChanged = () => {
+    if (lastSeenDateRef.current === todayStr()) return;
+    lastSeenDateRef.current = todayStr();
+    applyActivityStatus();
+    setDataVersion((v) => v + 1);
+  };
+
+  const handleQuickRecorded = () => {
+    applyActivityStatus();
+    setDataVersion((v) => v + 1);
   };
 
   const fetchInitialData = async () => {
@@ -223,10 +253,7 @@ export default function App() {
 
     if (!statusLoaded) {
       try {
-        const savedStreak = getUserStorageData('streak', 0);
-        const parsedStreak = parseInt(savedStreak, 10) || 0;
-        setStreakDays(parsedStreak);
-        setIsLoggedToday(parsedStreak > 0);
+        applyActivityStatus();
       } catch {
       }
     }
@@ -364,6 +391,7 @@ export default function App() {
     setTargetWeightKg('62.0');
     setTargetCaloriesKcal('2000');
     setDataVersion((v) => v + 1);
+    setActiveTab('home');
     setIsResetConfirmOpen(false);
     setIsDrawerOpen(false);
     showToast('🗑️ すべての記録データと設定を初期化しました');
@@ -386,8 +414,6 @@ export default function App() {
       const parsedLogs = Array.isArray(rawLogs) ? rawLogs : [];
       parsedLogs.unshift(localEntry);
       setUserStorageData('logs', parsedLogs);
-      const nextStreak = Math.max(1, streakDays || 1);
-      setUserStorageData('streak', String(nextStreak));
     } catch {
     }
 
@@ -415,15 +441,14 @@ export default function App() {
     } catch {
     }
 
-    setIsLoggedToday(true);
-    setStreakDays((prev) => Math.max(1, prev));
+    applyActivityStatus();
     setLogs((prev) => [localEntry, ...prev]);
     setDataVersion((v) => v + 1);
     showToast('本日のトレーニングを記録しました！');
   };
 
   const handleWorkoutSuccess = (msg) => {
-    setIsLoggedToday(true);
+    applyActivityStatus();
     setPresetWorkout(null);
     fetchInitialData();
     setDataVersion((v) => v + 1);
@@ -439,13 +464,14 @@ export default function App() {
     }
   };
 
-  const handleMetricsSuccess = () => {
+  const handleMetricsSuccess = (msg) => {
+    applyActivityStatus();
     setDataVersion((v) => v + 1);
-    showToast('計測データを保存しました！');
+    showToast(msg || '計測データを保存しました！');
   };
 
   const getNavActiveTab = () => {
-    if (activeTab === 'home' || activeTab === 'body-analysis') return 'home';
+    if (activeTab === 'home' || activeTab === 'chat' || activeTab === 'body-analysis') return 'home';
     if (activeTab === 'meal') return 'meal';
     if (activeTab === 'workout' || activeTab === 'home-workout' || activeTab === 'gym-workout') return 'workout';
     if (activeTab === 'metrics') return 'metrics';
@@ -582,7 +608,7 @@ export default function App() {
               ))}
             </nav>
 
-            <main className="flex-1 overflow-y-auto overflow-x-hidden px-4 py-3.5 no-scrollbar [&::-webkit-scrollbar]:hidden">
+            <main key={activeTab} className="flex-1 overflow-y-auto overflow-x-hidden px-4 py-3.5 no-scrollbar [&::-webkit-scrollbar]:hidden">
               {activeTab === 'home' && (
                 <HomeScreen
                   streakDays={streakDays}
@@ -596,9 +622,16 @@ export default function App() {
                   }}
                   onOpenBodyAnalysis={() => setActiveTab('body-analysis')}
                   onOpenMetrics={() => setActiveTab('metrics')}
-                  onOpenMeal={() => setActiveTab('meal')}
+                  onOpenMeal={(tab) => {
+                    setMealInitialTab(tab === 'manual' ? 'manual' : 'ai');
+                    setActiveTab('meal');
+                  }}
+                  onQuickRecorded={handleQuickRecorded}
+                  onOpenChat={() => setActiveTab('chat')}
                 />
               )}
+
+              {activeTab === 'chat' && <ChatScreen onRecorded={handleQuickRecorded} />}
 
               {activeTab === 'body-analysis' && (
                 <BodyAnalysisScreen
@@ -646,6 +679,7 @@ export default function App() {
 
               {activeTab === 'meal' && (
                 <MealScreen
+                  initialTab={mealInitialTab}
                   onRecordSuccess={handleWorkoutSuccess}
                   dataVersion={dataVersion}
                 />
@@ -731,32 +765,15 @@ export default function App() {
                   <div className="flex items-center justify-between gap-2 bg-white px-3 py-1.5 rounded-xl border border-slate-200/80">
                     <label className="text-[11px] font-bold text-slate-700 shrink-0">身長</label>
                     <div className="flex items-center gap-1.5">
-                      <input
-                        type="number"
-                        step="0.5"
-                        min="100"
-                        max="230"
-                        value={heightCm}
-                        onChange={(e) => setHeightCm(e.target.value)}
-                        className="w-20 text-right text-xs font-extrabold text-slate-900 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 focus:outline-none focus:border-blue-500 tabular-nums"
-                      />
+                      <span className="w-24"><NumberSelect value={heightCm} onChange={setHeightCm} min={100} max={230} startAt={165} label="身長" /></span>
                       <span className="text-[10px] font-bold text-slate-500">cm</span>
                     </div>
                   </div>
 
                   <div className="flex items-center justify-between gap-2 bg-white px-3 py-1.5 rounded-xl border border-slate-200/80">
                     <label className="text-[11px] font-bold text-slate-700 shrink-0">目標体重</label>
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="number"
-                        step="0.1"
-                        min="30"
-                        max="200"
-                        value={targetWeightKg}
-                        onChange={(e) => setTargetWeightKg(e.target.value)}
-                        className="w-20 text-right text-xs font-extrabold text-slate-900 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 focus:outline-none focus:border-blue-500 tabular-nums"
-                      />
-                      <span className="text-[10px] font-bold text-slate-500">kg</span>
+                    <div className="w-40">
+                      <Stepper value={targetWeightKg} onChange={setTargetWeightKg} step={0.5} min={30} max={200} digits={1} unit="kg" label="目標体重" />
                     </div>
                   </div>
 
@@ -780,17 +797,8 @@ export default function App() {
 
                   <div className="flex items-center justify-between gap-2 bg-white px-3 py-1.5 rounded-xl border border-slate-200/80">
                     <label className="text-[11px] font-bold text-slate-700 shrink-0">1日に食べる量の目標</label>
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="number"
-                        step="50"
-                        min="800"
-                        max="5000"
-                        value={targetCaloriesKcal}
-                        onChange={(e) => setTargetCaloriesKcal(e.target.value)}
-                        className="w-20 text-right text-xs font-extrabold text-slate-900 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 focus:outline-none focus:border-blue-500 tabular-nums"
-                      />
-                      <span className="text-[10px] font-bold text-slate-500">kcal</span>
+                    <div className="w-40">
+                      <Stepper value={targetCaloriesKcal} onChange={setTargetCaloriesKcal} step={50} min={800} max={5000} unit="kcal" label="1日に食べる量の目標" />
                     </div>
                   </div>
 

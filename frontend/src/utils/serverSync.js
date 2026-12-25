@@ -19,7 +19,8 @@ export const SYNC_KINDS = [
   'body_ideal',
   'profile_basic',
   'profile_done',
-  'onboarding_done'
+  'onboarding_done',
+  'chat_answers'
 ];
 
 const PENDING_KEY = 'raku_sync_pending';
@@ -106,14 +107,18 @@ export async function signInWithEmail({ email, password }) {
   return { ok: true, user: toAppUser(data.user, profile) };
 }
 
-export async function refreshServerUser() {
+export async function refreshServerUser(currentUser) {
   const sb = getServerClient();
-  if (!sb) return null;
-  const { data } = await sb.auth.getSession();
+  if (!sb) return { status: 'none' };
+  const { data, error } = await sb.auth.getSession();
   const session = data && data.session;
-  if (!session) return null;
+  if (!session) {
+    const unreachable = Boolean(error) && (error.name === 'AuthRetryableFetchError' || !error.status || error.status >= 500);
+    return { status: unreachable ? 'offline' : 'none' };
+  }
   const profile = await fetchProfile(sb, session.user.id);
-  return toAppUser(session.user, profile);
+  if (!profile && currentUser && currentUser.id === session.user.id) return { status: 'ok', user: currentUser };
+  return { status: 'ok', user: toAppUser(session.user, profile) };
 }
 
 export async function signOutServer() {

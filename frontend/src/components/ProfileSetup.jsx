@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { getUserStorageData, setUserStorageData } from '../utils/authService';
 import { GOAL_OPTIONS, getSavedGoal, saveGoal } from '../utils/goals';
+import NumberSelect, { Stepper, WeightSelect } from './NumberSelect';
 import { ACTIVITY_OPTIONS, buildRecommendation } from '../utils/counseling';
 
 const toTodayStr = () => {
@@ -43,9 +44,9 @@ export default function ProfileSetup({ onDone, onLater, isEdit = false }) {
     const a = parseInt(age, 10);
     if (!goal) return setError('目的を1つ選んでください。');
     if (!sex) return setError('性別を選んでください（消費カロリーの計算に使います）。');
-    if (!inRange(a, 15, 100)) return setError('年齢は15〜100の数字で入れてください。');
-    if (!inRange(h, 100, 230)) return setError('身長は100〜230cmの数字で入れてください。');
-    if (!inRange(w, 30, 200)) return setError('今の体重は30〜200kgの数字で入れてください。');
+    if (!inRange(a, 15, 100)) return setError('年齢を選んでください。');
+    if (!inRange(h, 100, 230)) return setError('身長を選んでください。');
+    if (!inRange(w, 30, 200)) return setError('今の体重を選んでください。');
     if (!activity) return setError('ふだんの活動量を選んでください。');
     const r = buildRecommendation({ goal, sex, age: a, height: h, weight: w, activity });
     setRec(r);
@@ -61,8 +62,8 @@ export default function ProfileSetup({ onDone, onLater, isEdit = false }) {
     const w = parseFloat(weight);
     const tw = parseFloat(targetWeight);
     const tc = parseInt(targetCalories, 10);
-    if (!inRange(tw, 30, 200)) return setError('目標体重は30〜200kgの数字で入れてください。');
-    if (!inRange(tc, 800, 5000)) return setError('1日に食べる量の目標は800〜5000kcalの数字で入れてください。');
+    if (!inRange(tw, 30, 200)) return setError('目標体重は30〜200kgの中で選んでください。');
+    if (!inRange(tc, 800, 5000)) return setError('1日に食べる量の目標は800〜5000kcalの中で選んでください。');
     const hStr = String(h);
     const twStr = String(tw);
     const tcStr = String(tc);
@@ -94,25 +95,19 @@ export default function ProfileSetup({ onDone, onLater, isEdit = false }) {
     onDone({ height: hStr, targetWeight: twStr, targetCalories: tcStr, goal });
   };
 
-  const numField = (label, unit, value, setValue, placeholder, step = '0.1') => (
-    <label className="bg-slate-50 rounded-xl border border-slate-200/80 p-3.5 flex flex-col gap-2.5">
+  const pick = (setter) => (v) => {
+    setter(v);
+    setError('');
+  };
+
+  const field = (label, unit, control) => (
+    <div className="bg-slate-50 rounded-xl border border-slate-200/80 p-3.5 flex flex-col gap-2.5 min-w-0">
       <span className="text-[10px] font-bold text-slate-500">{label}</span>
-      <span className="flex items-baseline gap-2.5">
-        <input
-          type="number"
-          inputMode="decimal"
-          step={step}
-          value={value}
-          onChange={(e) => {
-            setValue(e.target.value);
-            setError('');
-          }}
-          placeholder={placeholder}
-          className="w-full min-w-0 bg-white border border-slate-200 rounded-xl px-2 py-1.5 text-sm font-black text-slate-900 tabular-nums focus:outline-none focus:border-blue-500"
-        />
-        <span className="text-[10px] font-bold text-slate-500 shrink-0">{unit}</span>
+      <span className="flex items-center gap-2.5 min-w-0">
+        {control}
+        {unit && <span className="text-[10px] font-bold text-slate-500 shrink-0">{unit}</span>}
       </span>
-    </label>
+    </div>
   );
 
   const choice = (selected, onPick, label, desc) => (
@@ -171,10 +166,10 @@ export default function ProfileSetup({ onDone, onLater, isEdit = false }) {
               </div>
             </div>
             <div className="grid grid-cols-2 gap-2.5">
-              {numField('年齢', '歳', age, setAge, '例 20', '1')}
-              {numField('身長', 'cm', height, setHeight, '例 170')}
-              {numField('今の体重', 'kg', weight, setWeight, '例 65.0')}
+              {field('年齢', '歳', <NumberSelect value={age} onChange={pick(setAge)} min={15} max={100} startAt={20} label="年齢" />)}
+              {field('身長', 'cm', <NumberSelect value={height} onChange={pick(setHeight)} min={100} max={230} startAt={165} label="身長" />)}
             </div>
+            {field('今の体重', 'kg', <WeightSelect value={weight} onChange={pick(setWeight)} label="今の体重" />)}
             <div className="space-y-2.5">
               <span className="text-[10px] font-bold text-slate-500 block">ふだんの活動量</span>
               <div className="grid grid-cols-3 gap-2.5">
@@ -214,11 +209,11 @@ export default function ProfileSetup({ onDone, onLater, isEdit = false }) {
             </div>
 
             <div className="grid grid-cols-2 gap-2.5">
-              {numField('目標体重', 'kg', targetWeight, setTargetWeight, '例 62.0')}
-              {numField('1日に食べる量の目標', 'kcal', targetCalories, setTargetCalories, '例 2000', '50')}
+              {field('目標体重', '', <Stepper value={targetWeight} onChange={pick(setTargetWeight)} step={0.5} min={30} max={200} digits={1} unit="kg" label="目標体重" />)}
+              {field('1日に食べる量', '', <Stepper value={targetCalories} onChange={pick(setTargetCalories)} step={50} min={800} max={5000} unit="kcal" label="1日に食べる量" />)}
             </div>
             <p className="text-[10px] text-slate-500 leading-relaxed">
-              BMIの区分は日本肥満学会の基準（18.5〜25未満が普通体重、22が標準）、基礎代謝と活動量は厚生労働省「日本人の食事摂取基準（2020年版）」の値（活動量の係数は18〜64歳の値（1.50／1.75／2.00）を使い、65歳以上は少し下げています）をもとにしています。目標体重の決め方、食べる量の増減（−400kcalなど）、週数の計算（体重1kg＝約7200kcalとして計算）は、アプリ独自の目安です。医療的な指導ではありません。持病がある人や体調に不安がある人は、医師に相談してください。今の体重は、今日の体重の記録として保存されます（相談し直すときは、体重を書き換えたときだけ保存します）。目標は、あとでメニューの「目標を相談し直す」から変えられます。
+              BMIの区分は日本肥満学会の基準（18.5〜25未満が普通体重、22が標準）、基礎代謝と活動量は厚生労働省「日本人の食事摂取基準（2020年版）」の値（活動量の係数は18〜64歳の値（1.50／1.75／2.00）を使い、65歳以上は少し下げています）をもとにしています。目標体重の決め方、食べる量の増減（−400kcalなど）、週数の計算（体重1kg＝約7200kcalとして計算）は、アプリ独自の目安です。医療的な指導ではありません。持病がある人や体調に不安がある人は、医師に相談してください。今の体重は、今日の体重の記録として保存されます（相談し直すときは、体重を選び直したときだけ保存します）。目標は、あとでメニューの「目標を相談し直す」から変えられます。
             </p>
           </>
         )}

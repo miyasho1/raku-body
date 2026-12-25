@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import WheelPicker from './WheelPicker';
 import { getUserStorageData, setUserStorageData } from '../utils/authService';
+import { getLastEntryFor } from '../utils/records';
 import { loadWorkoutCounts, progressItem, stepLabel, STEP_RULE_TEXT } from '../utils/workoutProgress';
 
 export default function GymWorkoutScreen({ goal, presetWorkout, onBack, onRecordSuccess, embedded = false }) {
@@ -80,6 +81,7 @@ export default function GymWorkoutScreen({ goal, presetWorkout, onBack, onRecord
   const [note, setNote] = useState('');
   const [workouts, setWorkouts] = useState([]);
   const [workoutCounts, setWorkoutCounts] = useState(() => loadWorkoutCounts());
+  const [isNameEditing, setIsNameEditing] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isBatchSubmitting, setIsBatchSubmitting] = useState(false);
   const [message, setMessage] = useState(null);
@@ -102,6 +104,13 @@ export default function GymWorkoutScreen({ goal, presetWorkout, onBack, onRecord
       if (presetWorkout.point) setNote(presetWorkout.point);
     }
   }, [presetWorkout]);
+
+  const applyLastEntry = (name) => {
+    const last = getLastEntryFor(name);
+    setSets((last && last.sets) || 3);
+    setReps((last && last.reps) || 10);
+    setWeight((last && last.weight > 0 && last.weight) || 35);
+  };
 
   const appendLocalWorkout = (payload) => {
     const d = new Date();
@@ -316,6 +325,7 @@ export default function GymWorkoutScreen({ goal, presetWorkout, onBack, onRecord
                     onClick={() => {
                       setActivePart(part);
                       setMenuName(machineCategories[part][0]);
+                      applyLastEntry(machineCategories[part][0]);
                     }}
                     className={`py-1 text-[10px] font-bold rounded-lg transition-all cursor-pointer ${
                       activePart === part
@@ -333,7 +343,10 @@ export default function GymWorkoutScreen({ goal, presetWorkout, onBack, onRecord
                   <button
                     key={idx}
                     type="button"
-                    onClick={() => setMenuName(m)}
+                    onClick={() => {
+                      setMenuName(m);
+                      applyLastEntry(m);
+                    }}
                     className={`text-left text-[11px] px-2.5 py-2 rounded-xl border transition-all font-bold truncate cursor-pointer ${
                       menuName === m
                         ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
@@ -348,6 +361,12 @@ export default function GymWorkoutScreen({ goal, presetWorkout, onBack, onRecord
 
             <div className="flex items-center justify-between gap-2 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200/80">
               <label className="text-xs font-bold text-slate-700 shrink-0">種目名</label>
+              {!isNameEditing ? (
+                <button type="button" onClick={() => setIsNameEditing(true)} className="flex items-center gap-2.5 min-w-0 cursor-pointer">
+                  <span className="text-xs font-bold text-slate-900 truncate">{menuName}</span>
+                  <span className="text-[10px] font-bold text-indigo-600 shrink-0">名前を変える</span>
+                </button>
+              ) : (
               <input
                 type="text"
                 value={menuName}
@@ -355,6 +374,7 @@ export default function GymWorkoutScreen({ goal, presetWorkout, onBack, onRecord
                 className="w-48 bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-xs font-bold text-slate-900 text-right focus:outline-none focus:border-indigo-500"
                 required
               />
+              )}
             </div>
 
             <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-200/80 space-y-1.5">

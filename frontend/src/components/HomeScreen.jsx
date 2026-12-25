@@ -15,6 +15,8 @@ import { inspectBodyPhoto } from '../utils/bodyVision';
 import PhotoTrimmer from './PhotoTrimmer';
 import WeightTrendCard from './WeightTrendCard';
 import FirstStepsCard from './FirstStepsCard';
+import ChatPromptCard from './ChatPromptCard';
+import QuickRecordCard from './QuickRecordCard';
 
 const NO_PROTEIN = { product_name: '未登録', serving_size_g: 0, calories: 0, protein_g: 0, fat_g: 0, carbs_g: 0 };
 
@@ -26,7 +28,9 @@ export default function HomeScreen({
   onSelectWorkoutType,
   onOpenBodyAnalysis,
   onOpenMetrics,
-  onOpenMeal
+  onOpenMeal,
+  onQuickRecorded,
+  onOpenChat
 }) {
   const [loading, setLoading] = useState(false);
   const [isProteinSheetOpen, setIsProteinSheetOpen] = useState(false);
@@ -481,9 +485,9 @@ export default function HomeScreen({
     {
       key: 'meal',
       label: '食事を記録する',
-      desc: '「手動」タブでメニュー名とカロリーを選びます',
+      desc: '近いメニューを押すだけで記録できます（写真での記録は、AIの設定をすると使えます）',
       done: hasAnyMeal,
-      onClick: onOpenMeal
+      onClick: () => onOpenMeal('manual')
     },
     {
       key: 'workout',
@@ -504,7 +508,18 @@ export default function HomeScreen({
         </div>
       )}
 
+      <ChatPromptCard onOpen={onOpenChat} />
+
       <FirstStepsCard steps={firstSteps} />
+
+      <QuickRecordCard
+        dataVersion={dataVersion}
+        isLoggedToday={isLoggedToday}
+        onRecorded={onQuickRecorded}
+        onOpenMeal={onOpenMeal}
+        onOpenMetrics={onOpenMetrics}
+        onOpenWorkout={() => onSelectWorkoutType('home')}
+      />
 
       <WeightTrendCard
         metrics={weightMetrics}
@@ -721,7 +736,7 @@ export default function HomeScreen({
               </button>
             </div>
             <div className="bg-blue-50/60 px-3 py-2.5 rounded-xl border border-blue-200/60 text-[11px] text-blue-900 leading-snug font-medium">
-              💡 大胸筋など大きな筋群を刺激すると基礎代謝が向上し、脂肪燃焼効果が持続します。
+              💡 重さは、きつすぎないところから始めて、慣れたら少しずつ増やしてみましょう。
             </div>
           </div>
         )}
@@ -877,8 +892,8 @@ export default function HomeScreen({
               <span className="text-xs font-black text-emerald-700">{remainingProtein}g</span>
             </div>
             <div className="bg-white/90 rounded-lg p-2 border border-slate-200/70 flex items-center justify-between">
-              <span className="text-[10px] font-bold text-slate-500">推奨水分量</span>
-              <span className="text-xs font-black text-blue-700">2.0L / 日</span>
+              <span className="text-[10px] font-bold text-slate-500">今日のタンパク質</span>
+              <span className="text-xs font-black text-blue-700">{todayProtein}g</span>
             </div>
           </div>
         </div>
@@ -1144,7 +1159,7 @@ export default function HomeScreen({
                 <div className="bg-emerald-50/60 border border-emerald-200/80 rounded-xl p-2.5 space-y-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-2.5">
                     <span className="text-[11px] font-extrabold text-emerald-950">📷 裏面の栄養成分表示から自動入力</span>
-                    <span className="text-[9px] font-bold text-emerald-700">🔒 解析後、端末内の元画像は破棄（写真はGoogleのGeminiに送信）</span>
+                    <span className="text-[9px] font-bold text-emerald-700">🔒 解析後、端末内の元画像は破棄（写真は、選ぶとすぐにGoogleのGeminiへ送信）</span>
                   </div>
                   <button
                     type="button"
