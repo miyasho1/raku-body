@@ -1,4 +1,5 @@
 import { getUserStorageData, setUserStorageData } from './authService';
+import { say } from './chatTone';
 import { getActivityStatus, getLatestWeight, getUnassignedMeals, hasMealInSlot, mealLabelByTime, nowTime, todayStr } from './records';
 
 export const MEAL_SLOTS = {
@@ -41,24 +42,22 @@ export function getPendingQuestions() {
 }
 
 export function shortQuestion(q) {
-  return q === 'weight' ? '今日の体重は測った？' : questionText(q);
+  if (q === 'weight') return say('askWeight');
+  if (q === 'exercise') return say('askExercise');
+  return say('askMeal', MEAL_SLOTS[q].label);
 }
 
 export function questionText(q) {
-  if (q === 'weight') {
-    const latest = getLatestWeight();
-    return latest ? `今日の体重は測った？前回は${Number(latest.weight).toFixed(1)}kgだったよ。` : '今日の体重は測った？';
-  }
-  if (q === 'exercise') return '今日は運動した？';
-  return `${MEAL_SLOTS[q].label}は食べた？`;
+  const latest = q === 'weight' ? getLatestWeight() : null;
+  return latest ? `${shortQuestion(q)}（前回は${Number(latest.weight).toFixed(1)}kg）` : shortQuestion(q);
 }
 
 export function greeting() {
   const hour = new Date().getHours();
-  if (hour < 4) return '遅くまでおつかれさま。';
-  if (hour < 12) return 'おはよう！';
-  if (hour < 18) return 'こんにちは！';
-  return 'こんばんは！今日もおつかれさま。';
+  if (hour < 4) return say('late');
+  if (hour < 12) return say('morning');
+  if (hour < 18) return say('daytime');
+  return say('night');
 }
 
 const toMinutes = (time) => {
@@ -89,5 +88,5 @@ export function loadChatLog() {
 }
 
 export function saveChatLog(date, log) {
-  setUserStorageData('chat_log', { date, log: log.slice(-60) });
+  setUserStorageData('chat_log', { date, log: log.slice(-60).map(({ image: _image, ...rest }) => rest) });
 }

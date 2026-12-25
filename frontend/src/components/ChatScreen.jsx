@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { WeightSelect } from './NumberSelect';
 import { analyzeMealImage, getStoredGeminiKey } from '../utils/geminiAnalyzer';
 import { MEAL_SLOTS, getPendingQuestions, greeting, loadChatLog, mealTimeFor, questionText, saveChatLog, savedMealsFor, setAnswer } from '../utils/chatFlow';
+import { TONES, getTone, say, setTone } from '../utils/chatTone';
+import { readChatText } from '../utils/chatText';
 import {
   MEAL_PRESETS,
   addMeal,
@@ -50,6 +52,7 @@ export default function ChatScreen({ onRecorded }) {
   const [step, setStep] = useState({ type: 'start' });
   const [text, setText] = useState('');
   const [pickedWeight, setPickedWeight] = useState('');
+  const [tone, setToneState] = useState(getTone);
   const [undoable, setUndoable] = useState(null);
   const dateRef = useRef(todayStr());
   const skippedRef = useRef(new Set());
@@ -57,13 +60,16 @@ export default function ChatScreen({ onRecorded }) {
   const stepRef = useRef(step);
   const mountedRef = useRef(true);
   const fileRef = useRef(null);
+  const imagesRef = useRef([]);
   const endRef = useRef(null);
   stepRef.current = step;
+  const hasKey = Boolean(getStoredGeminiKey());
 
   const push = (...messages) => setLog((prev) => [...prev.map((m) => (m.open ? { ...m, open: false } : m)), ...messages]);
   const bot = (t) => makeMessage('bot', t);
   const ask = (t) => makeMessage('bot', t, { open: true });
   const me = (t) => makeMessage('me', t);
+  const note = (t, open = false) => makeMessage('note', t, open ? { open: true } : {});
 
   const advance = (before = []) => {
     const next = getPendingQuestions().find((q) => !skippedRef.current.has(q));
@@ -73,7 +79,7 @@ export default function ChatScreen({ onRecorded }) {
       return;
     }
     const isLate = new Date().getHours() >= 20 || new Date().getHours() < 4;
-    push(...before, ask(isLate ? '今日はここまで。ゆっくり休んでね。' : 'いま聞きたいことはここまで。またあとで開いてくれたら、続きを聞くね。'));
+    push(...before, ask(say(isLate ? 'finishNight' : 'finish')));
     setStep({ type: 'idle' });
   };
 
@@ -84,8 +90,21 @@ export default function ChatScreen({ onRecorded }) {
     const saved = loadChatLog();
     setLog(saved);
     if (saved.length === 0) advance([bot(greeting())]);
-    else if (saved[saved.length - 1].text === PHOTO_SENT) advance([bot('さっきの写真は、読み取りが途中で止まったよ（写真は送られていることがあるよ）。よかったら、もう一度送ってね。')]);
+    else if ((saved[saved.length - 1].text === PHOTO_SENT || saved[saved.length - 1].isPhoto)) advance([note('さっきの写真は、読み取りが途中で止まりました（写真は送られていることがあります）。よかったら、もう一度送ってください')]);
     else advance();
+  };
+
+  const scrollToEnd = () => {
+    const scroller = endRef.current && endRef.current.closest('main');
+    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+  };
+
+  const changeTone = (id) => {
+    if (id === tone || step.type === 'busy') return;
+    setTone(id);
+    setToneState(id);
+    if (step.type === 'ask') push(bot(say('switched')), ask(questionText(step.q)));
+    else push(ask(say('switched')));
   };
 
   useEffect(() => {
@@ -101,14 +120,14 @@ export default function ChatScreen({ onRecorded }) {
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       mountedRef.current = false;
+      imagesRef.current.forEach((url) => URL.revokeObjectURL(url));
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, []);
 
   useEffect(() => {
     if (log.length > 0 && dateRef.current === todayStr()) saveChatLog(dateRef.current, log);
-    const scroller = endRef.current && endRef.current.closest('main');
-    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    scrollToEnd();
   }, [log, step]);
 
   const guarded = (fn) => () => {
@@ -137,13 +156,13 @@ export default function ChatScreen({ onRecorded }) {
     undoable.run();
     setUndoable(null);
     onRecorded();
-    advance([me('取り消す'), bot('わかった、取り消したよ。')]);
+    advance([me('取り消す'), bot(say('undone'))]);
   };
 
-  const cancel = () => {
+  const cancel = (said = 'やめる') => {
     const q = step.slot || (step.type.startsWith('weight') ? 'weight' : step.type === 'slot' ? null : 'exercise');
     if (q) skippedRef.current.add(q);
-    advance([me('やめる'), bot('わかった。記録はしていないよ。')]);
+    advance([me(said), bot(say('canceled'))]);
   };
 
   const askSlot = () => {
@@ -151,35 +170,37 @@ export default function ChatScreen({ onRecorded }) {
     setStep({ type: 'slot' });
   };
 
-  const assignMeal = (slot, meal) => {
+  const assignMeal = (slot, meal, said = `記録済みの「${meal.menu_name}」`) => {
     setMealSlot(meal.id, slot);
-    recorded([me(`記録済みの「${meal.menu_name}」`), bot(`「${meal.menu_name}」を${slotLabel(slot)}にしたよ。`)], () => setMealSlot(meal.id, null), slot);
+    recorded([me(said), bot(say('gotSaved')), note(`「${meal.menu_name}」を${slotLabel(slot)}にしました`)], () => setMealSlot(meal.id, null), slot);
   };
 
   const askMeal = (slot, before) => {
-    const canPhoto = Boolean(getStoredGeminiKey());
-    push(...before, ask(canPhoto
-      ? '何を食べた？写真があればちょうだい。選ぶと確認なしですぐにGoogleのGeminiへ送って、カロリーを推定するよ。顔や、人に知られたくないものが写った写真は選ばないでね（無料のキーでは、Googleの人が見ることがあるよ）。'
-      : '何を食べた？近いものを選ぶか、文字で教えてね。'));
-    setStep({ type: 'meal', slot, canPhoto });
+    push(
+      ...before,
+      ask(hasKey ? `${say('whatMeal')}${say('wantPhoto')}` : say('whatMeal'))
+    );
+    setStep({ type: 'meal', slot });
   };
 
   const saveMeal = (slot, fields, said, extra) => {
     const time = mealTimeFor(slot);
     const id = addMeal(fields, time, { ...extra, meal_slot: slot });
     recorded(
-      [...(said ? [me(said)] : []), bot(`${slotLabel(slot)}（${time}）に「${fields.menu_name}」（約${fields.calories}kcal）を記録したよ。`)],
+      [...(said ? [me(said)] : []), bot(say('gotMeal')), note(`${slotLabel(slot)}（${time}）に「${fields.menu_name}」（約${fields.calories}kcal）を記録しました`)],
       () => removeRecords('meals', [id]),
       MEAL_SLOTS[slot] ? slot : null
     );
   };
 
-  const handlePhoto = async (e) => {
-    const file = e.target.files && e.target.files[0];
-    e.target.value = '';
-    if (!file || step.type !== 'meal') return;
-    const { slot, canPhoto } = step;
-    push(me(PHOTO_SENT), ask('ありがとう！写真を見ているから、少し待ってね。'));
+  const showPhoto = (file, label) => {
+    const image = URL.createObjectURL(file);
+    imagesRef.current.push(image);
+    return makeMessage('me', label, { image });
+  };
+
+  const analyzePhoto = async (slot, file, before) => {
+    push(...before, ask(say('waitPhoto')));
     setStep({ type: 'busy' });
     const analysis = await withTimeout(analyzeMealImage(file));
     if (!mountedRef.current) return;
@@ -188,11 +209,44 @@ export default function ChatScreen({ onRecorded }) {
       return;
     }
     if (!analysis) {
-      push(ask('ごめん、うまく読み取れなかった。近いものを選ぶか、文字で教えてね。'));
-      setStep({ type: 'meal', slot, canPhoto });
+      push(ask(say('failPhoto')));
+      setStep({ type: 'meal', slot });
       return;
     }
     showEstimate(slot, analysis, 1, []);
+  };
+
+  const handlePhoto = (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file || step.type === 'busy') return;
+    if (dateRef.current !== todayStr()) {
+      restart();
+      return;
+    }
+    const known = step.slot || (step.type === 'ask' ? step.q : null);
+    const slot = MEAL_SLOTS[known] || known === 'snack' ? known : null;
+    if (!hasKey) {
+      push(
+        showPhoto(file, '📷 写真を載せたよ'),
+        ask(slot ? say('whatMeal') : 'いつのごはん？'),
+        note('AIの設定がないので、写真の読み取りはしていません（写真はどこにも送っていません）。右上のメニューの「AI（Gemini）の設定」をすると、写真からカロリーなどを推定できます', true)
+      );
+      setStep(slot ? { type: 'meal', slot } : { type: 'slot' });
+      return;
+    }
+    if (!slot) {
+      push(showPhoto(file, '📷 写真を載せたよ'), ask('いつのごはん？'), note('選ぶと、写真をGoogleのGeminiへ送って読み取ります', true));
+      setStep({ type: 'slot', file });
+      return;
+    }
+    analyzePhoto(slot, file, [showPhoto(file, PHOTO_SENT)]);
+  };
+
+  const chooseSlot = (slot, said) => {
+    if (step.file) analyzePhoto(slot, step.file, [makeMessage('me', said, { isPhoto: true })]);
+    else if (step.name) answerFood(slot, step.name, said);
+    else askMeal(slot, [me(said)]);
   };
 
   const showEstimate = (slot, analysis, factor, before) => {
@@ -208,12 +262,12 @@ export default function ChatScreen({ onRecorded }) {
       salt_g: scaled(orig.salt_g, 1)
     };
     const hasMissing = ['protein_g', 'fat_g', 'carbs_g', 'fiber_g', 'salt_g'].some((k) => orig[k] === null || orig[k] === undefined);
-    const lead = factor === 1 ? '' : `量を${factor > 1 ? '増やした' : '減らした'}目安だよ。`;
-    push(...before, ask(`${lead}「${estimate.menu_name}」で、約${estimate.calories}kcal（たんぱく質${estimate.protein_g}g・脂質${estimate.fat_g}g・炭水化物${estimate.carbs_g}g）くらいかな。${hasMissing ? '読み取れなかった項目は0にしているよ。' : ''}これで合ってる？`));
+    const basis = factor === 1 ? 'はAIの推定です。' : `は、AIの推定から量を${factor > 1 ? '増やした' : '減らした'}目安です。`;
+    push(...before, ask(`「${estimate.menu_name}」かな？合ってる？`), note(`約${estimate.calories}kcal（たんぱく質${estimate.protein_g}g・脂質${estimate.fat_g}g・炭水化物${estimate.carbs_g}g）${basis}${hasMissing ? '読み取れなかった項目は0にしています。' : ''}`, true));
     setStep({ type: 'estimate', slot, analysis, factor, estimate });
   };
 
-  const saveEstimate = () => {
+  const saveEstimate = (said = 'これで記録') => {
     const { slot, analysis, estimate } = step;
     saveMeal(slot, {
       ...estimate,
@@ -221,36 +275,43 @@ export default function ChatScreen({ onRecorded }) {
       carbs_level: estimate.carbs_g <= 40 ? '低' : estimate.carbs_g <= 85 ? '普通' : '高',
       fat_level: estimate.fat_g <= 15 ? '低' : estimate.fat_g <= 30 ? '普通' : '高',
       entry_method: 'chat_photo'
-    }, 'これで記録', { analysis_json: JSON.stringify({ ...analysis, ...estimate, meal_name: estimate.menu_name, image_url: '' }) });
+    }, said, { analysis_json: JSON.stringify({ ...analysis, ...estimate, meal_name: estimate.menu_name, image_url: '' }) });
   };
 
-  const askAmount = (slot, name) => {
-    push(me(name), ask('量はどれくらいだった？カロリーなどは、食べ物の名前は使わず、量だけで決めるおおよその目安だよ。'));
+  const askAmount = (slot, name, said = name) => {
+    push(me(said), ask(`${said === name ? '' : `「${name}」だね。`}${say('howMuch')}`), note('カロリーなどは、食べ物の名前は使わず、量だけで決めるおおよその目安です', true));
     setStep({ type: 'amount', slot, name });
   };
 
-  const saveWeight = (value) => {
+  const saveWeight = (value, said = `${value.toFixed(1)}kg`) => {
     const previous = getLatestWeight();
     const saved = saveTodayWeight(value);
     const diff = previous && previous.date < todayStr() ? Math.round((value - Number(previous.weight)) * 10) / 10 : null;
-    const note = diff === null ? '' : diff === 0 ? '（前回と同じ）' : `（前回との差 ${diff > 0 ? '+' : '−'}${Math.abs(diff).toFixed(1)}kg）`;
-    recorded([me(`${value.toFixed(1)}kg`), bot(`体重 ${value.toFixed(1)}kg を記録したよ。${note}`)], () => undoWeight(saved), 'weight');
+    const diffText = diff === null ? '' : diff === 0 ? '（前回と同じ）' : `（前回との差 ${diff > 0 ? '+' : '−'}${Math.abs(diff).toFixed(1)}kg）`;
+    recorded([me(said), bot(say('gotWeight')), note(`体重 ${value.toFixed(1)}kg を記録しました${diffText}`)], () => undoWeight(saved), 'weight');
   };
 
   const askExercise = (before) => {
-    push(...before, ask('どんな運動をした？'));
+    push(...before, ask(say('whatExercise')));
     setStep({ type: 'exercise' });
   };
 
-  const askMinutes = (exercise) => {
-    push(me(exercise.label), ask('どれくらいやった？'));
+  const askMinutes = (exercise, said = exercise.label) => {
+    push(me(said), ask(`${said === exercise.label ? '' : `「${exercise.label}」だね。`}${say('howLong')}`));
     setStep({ type: 'minutes', exercise });
   };
 
   const saveExercise = (items, method, said, summary) => {
     const ids = addWorkouts(items, method);
-    recorded([me(said), bot(`${summary}を記録したよ。`)], () => removeRecords('workouts', ids), 'exercise');
+    recorded([me(said), bot(say('gotExercise')), note(`${summary}を記録しました`)], () => removeRecords('workouts', ids), 'exercise');
   };
+
+  const saveMinutes = (exercise, minutes, said) => saveExercise(
+    [{ workout_type: exercise.type, menu_name: exercise.name, sets: 1, reps: 1, duration_min: minutes }],
+    'chat',
+    said,
+    `${exercise.label} ${minutes}分`
+  );
 
   const skip = (q, said, reply) => {
     skippedRef.current.add(q);
@@ -265,30 +326,25 @@ export default function ChatScreen({ onRecorded }) {
     advance([me(said), answer]);
   };
 
-  const explainPhoto = () => {
-    push(me('📷 写真で答える'), ask('写真で答えるには、AIの設定がいるよ。右上のメニューの「AI（Gemini）の設定」をすると、写真からカロリーなどを推定できるよ（写真はGoogleのGeminiに送られるよ）。今は、近いものを選ぶか、文字で教えてね。'));
-    setStep({ ...step, explained: true });
-  };
-
   const getOptions = () => {
-    const cancelOption = { label: 'やめる', run: cancel };
+    const cancelOption = { label: 'やめる', run: () => cancel() };
     if (step.type === 'ask' && step.q === 'weight') {
       return [
-        { label: '測った', main: true, run: () => {
+        { label: '測った', main: true, run: (said = '測った') => {
           const latest = getLatestWeight();
-          push(me('測った'), ask('何kgだった？'));
+          push(me(said), ask(say('whatWeight')));
           setPickedWeight('');
           setStep({ type: latest ? 'weight' : 'weightOther' });
         } },
-        { label: 'あとで測る', run: () => skip('weight', 'あとで測る', 'わかった。次に開いたときに、また聞くね。') },
-        { label: '今日は測らない', run: () => answerNo('weight', 'skipped', '今日は測らない', 'わかった。明日開いたときに、また聞くね。') }
+        { label: 'あとで測る', run: (said = 'あとで測る') => skip('weight', said, say('weightLater')) },
+        { label: '今日は測らない', run: (said = '今日は測らない') => answerNo('weight', 'skipped', said, say('weightNone')) }
       ];
     }
     if (step.type === 'ask' && step.q === 'exercise') {
       return [
-        { label: 'した', main: true, run: () => askExercise([me('した')]) },
-        { label: 'これからする', run: () => skip('exercise', 'これからする', 'いいね！終わったら教えてね。') },
-        { label: '今日はしていない', run: () => answerNo('exercise', 'none', '今日はしていない', '教えてくれてありがとう。休む日も大事だよ。') }
+        { label: 'した', main: true, run: (said = 'した') => askExercise([me(said)]) },
+        { label: 'これからする', run: (said = 'これからする') => skip('exercise', said, say('exerciseLater')) },
+        { label: '今日はしていない', run: (said = '今日はしていない') => answerNo('exercise', 'none', said, say('exerciseNone')) }
       ];
     }
     if (step.type === 'ask') {
@@ -301,15 +357,22 @@ export default function ChatScreen({ onRecorded }) {
       }));
       return [
         ...saved.filter((o) => o.main),
-        { label: '食べた', main: !saved.some((o) => o.main), run: () => askMeal(step.q, [me('食べた')]) },
+        { label: '食べた', main: !saved.some((o) => o.main), run: (said = '食べた') => askMeal(step.q, [me(said)]) },
         ...saved.filter((o) => !o.main),
-        { label: 'まだ', run: () => skip(step.q, 'まだ', 'わかった。食べたら教えてね。') },
-        { label: '食べない', run: () => answerNo(step.q, 'none', '食べない', '教えてくれてありがとう。') }
+        { label: 'まだ', run: (said = 'まだ') => skip(step.q, said, say('mealLater')) },
+        { label: '食べない', run: (said = '食べない') => answerNo(step.q, 'none', said, say('mealNone')) }
+      ];
+    }
+    if (step.type === 'check') {
+      return [
+        { label: 'はい', main: true, run: (said = 'はい') => step.onYes(said) },
+        { label: 'ちがう', run: (said = 'ちがう') => step.onNo(said) },
+        cancelOption
       ];
     }
     if (step.type === 'slot') {
       return [
-        ...[...Object.keys(MEAL_SLOTS), 'snack'].map((s) => ({ label: slotLabel(s), run: () => askMeal(s, [me(slotLabel(s))]) })),
+        ...[...Object.keys(MEAL_SLOTS), 'snack'].map((s) => ({ label: slotLabel(s), run: () => chooseSlot(s, slotLabel(s)) })),
         cancelOption
       ];
     }
@@ -318,7 +381,6 @@ export default function ChatScreen({ onRecorded }) {
       const names = new Set(frequent.map((m) => m.menu_name));
       const presets = MEAL_PRESETS.filter((p) => !names.has(p.name)).slice(0, step.more ? MEAL_PRESETS.length : Math.max(0, 4 - frequent.length));
       return [
-        ...(step.canPhoto ? [{ label: '📷 写真を送る', main: true, run: () => fileRef.current && fileRef.current.click() }] : step.explained ? [] : [{ label: '📷 写真で答える', sub: '設定が必要', run: explainPhoto }]),
         ...frequent.map((m) => ({ label: m.menu_name, sub: `約${m.calories || 0}kcal`, run: () => saveMeal(step.slot, { ...m, calories: m.calories || 0, entry_method: 'chat_repeat', note: '' }, m.menu_name) })),
         ...presets.map((p) => ({ label: p.name, sub: `約${p.cal}kcal`, run: () => saveMeal(step.slot, {
           menu_name: p.name,
@@ -332,13 +394,13 @@ export default function ChatScreen({ onRecorded }) {
         ...(step.more ? [] : [{ label: 'ほかのメニュー', run: () => setStep({ ...step, more: true }) }]),
         { label: '量だけ答える', run: () => askAmount(step.slot, MEAL_SLOTS[step.slot] ? MEAL_SLOTS[step.slot].timeLabel : '間食') },
         { label: '答えない', run: () => {
-          if (MEAL_SLOTS[step.slot] && !hasMealInSlot(step.slot)) answerNo(step.slot, 'no_detail', '答えない', 'わかった。大丈夫だよ。');
-          else advance([me('答えない'), bot('わかった。大丈夫だよ。')]);
+          if (MEAL_SLOTS[step.slot] && !hasMealInSlot(step.slot)) answerNo(step.slot, 'no_detail', '答えない', say('noDetail'));
+          else advance([me('答えない'), bot(say('noDetail'))]);
         } }
       ];
     }
     if (step.type === 'amount') {
-      return [...AMOUNTS.map((a) => ({ label: a.label, sub: `約${a.calories}kcal`, run: () => saveMeal(step.slot, {
+      return [...AMOUNTS.map((a) => ({ label: a.label, sub: `約${a.calories}kcal`, run: (said = a.label) => saveMeal(step.slot, {
         menu_name: step.name,
         calories: a.calories,
         protein_level: a.level,
@@ -346,14 +408,14 @@ export default function ChatScreen({ onRecorded }) {
         fat_level: a.level,
         ...estimateFromLevels({ protein: a.level, fat: a.level, carbs: a.level }),
         entry_method: 'chat_text'
-      }, a.label) })), cancelOption];
+      }, said) })), { label: 'ちがう食べ物', run: () => askMeal(step.slot, [me('ちがう食べ物')]) }, cancelOption];
     }
     if (step.type === 'estimate') {
       return [
         { label: 'これで記録', main: true, run: saveEstimate },
-        { label: 'もっと少ない', run: () => showEstimate(step.slot, step.analysis, step.factor * 0.8, [me('もっと少ない')]) },
-        { label: 'もっと多い', run: () => showEstimate(step.slot, step.analysis, step.factor * 1.2, [me('もっと多い')]) },
-        { label: 'ちがう食べ物', run: () => askMeal(step.slot, [me('ちがう食べ物')]) },
+        { label: 'もっと少ない', run: (said = 'もっと少ない') => showEstimate(step.slot, step.analysis, step.factor * 0.8, [me(said)]) },
+        { label: 'もっと多い', run: (said = 'もっと多い') => showEstimate(step.slot, step.analysis, step.factor * 1.2, [me(said)]) },
+        { label: 'ちがう食べ物', run: (said = 'ちがう食べ物') => askMeal(step.slot, [me(said)]) },
         cancelOption
       ];
     }
@@ -383,19 +445,14 @@ export default function ChatScreen({ onRecorded }) {
       ];
     }
     if (step.type === 'minutes') {
-      return [...[10, 20, 30, 45, 60, 90].map((m) => ({ label: `${m}分`, run: () => saveExercise(
-        [{ workout_type: step.exercise.type, menu_name: step.exercise.name, sets: 1, reps: 1, duration_min: m }],
-        'chat',
-        `${m}分`,
-        `${step.exercise.label} ${m}分`
-      ) })), cancelOption];
+      return [...[10, 20, 30, 45, 60, 90].map((m) => ({ label: `${m}分`, run: () => saveMinutes(step.exercise, m, `${m}分`) })), cancelOption];
     }
     if (step.type === 'idle') {
       return [
         { label: '食事を記録', run: askSlot },
         { label: '運動を記録', run: () => askExercise([me('運動を記録')]) },
         { label: '体重を記録', run: () => {
-          push(me('体重を記録'), ask('何kgだった？'));
+          push(me('体重を記録'), ask(say('whatWeight')));
           setPickedWeight('');
           setStep({ type: getLatestWeight() ? 'weight' : 'weightOther' });
         } }
@@ -404,37 +461,139 @@ export default function ChatScreen({ onRecorded }) {
     return [];
   };
 
-  const canType = step.type === 'meal' || step.type === 'exercise';
+  const startExercise = ({ preset, name, minutes }, said) => {
+    const exercise = EXERCISES.find((x) => x.label === preset) || { label: name, name, type: 'home' };
+    if (!minutes) {
+      askMinutes(exercise, said);
+      return;
+    }
+    push(me(said), ask(`「${exercise.label}」${minutes}分で記録していい？`));
+    setStep({ type: 'check', onYes: (t) => saveMinutes(exercise, minutes, t), onNo: (t) => askExercise([me(t)]) });
+  };
+
+  const answerFood = (slot, name, said) => {
+    const same = MEAL_SLOTS[slot] ? savedMealsFor(slot).find(({ meal }) => meal.menu_name === name) : null;
+    if (!same) {
+      askAmount(slot, name, said);
+      return;
+    }
+    push(me(said), ask(`${same.meal.meal_time ? `${same.meal.meal_time}に` : 'さっき'}記録した「${name}」のこと？`));
+    setStep({ type: 'check', slot, onYes: (t) => assignMeal(slot, same.meal, t), onNo: (t) => askAmount(slot, name, t) });
+  };
+
+  const answerWeight = (value, said) => {
+    const latest = getLatestWeight();
+    if (!latest || Math.abs(value - Number(latest.weight)) < 5) {
+      saveWeight(value, said);
+      return;
+    }
+    push(me(said), ask(`${value.toFixed(1)}kgで合ってる？`), note(`前回は${Number(latest.weight).toFixed(1)}kgです`, true));
+    setStep({ type: 'check', slot: 'weight', onYes: (t) => saveWeight(value, t), onNo: (t) => {
+      push(me(t), ask(say('whatWeight')));
+      setStep({ type: 'weight' });
+    } });
+  };
+
+  const handleText = (value) => {
+    const read = readChatText(value, step);
+    const press = (label) => {
+      const option = getOptions().find((o) => o.label === label);
+      if (option) option.run(value);
+      return Boolean(option);
+    };
+    if (read.type === 'crisis') {
+      push(me(value), makeMessage('help', 'この返事は自動なので、人には届いていません。つらいときは、身近な人や、次の窓口に話してください。', { open: true }));
+    } else if (read.type === 'care') {
+      push(me(value), ask(say('care')));
+    } else if (read.type === 'otherDay') {
+      push(me(value), ask(say('otherDay')));
+    } else if (read.type === 'oneByOne') {
+      push(me(value), ask(say('oneByOne')));
+    } else if (read.type === 'already') {
+      push(me(value), ask(say(getOptions().some((o) => o.key) ? 'pickSaved' : 'unknown')));
+    } else if (read.type === 'talk') {
+      push(me(value), ...(step.type === 'ask' ? [bot(say('talk')), ask(questionText(step.q))] : [ask(say('talk'))]));
+    } else if (read.type === 'cancel') cancel(value);
+    else if (read.type === 'weight') answerWeight(read.value, value);
+    else if (read.type === 'minutes') saveMinutes(step.exercise, read.minutes, value);
+    else if (read.type === 'amount') press(read.label);
+    else if (step.type === 'check' && read.type === 'yes') step.onYes(value);
+    else if (step.type === 'check' && read.type === 'no') step.onNo(value);
+    else if (read.type === 'slot') chooseSlot(read.slot, value);
+    else if (read.type === 'less') press('もっと少ない');
+    else if (read.type === 'more') press('もっと多い');
+    else if (read.type === 'wrong') press('ちがう食べ物');
+    else if (read.type === 'later') press({ weight: 'あとで測る', exercise: 'これからする' }[step.q] || 'まだ');
+    else if (read.type === 'no') press({ weight: '今日は測らない', exercise: '今日はしていない' }[step.q] || '食べない');
+    else if (read.type === 'yes') press(step.type === 'estimate' ? 'これで記録' : { weight: '測った', exercise: 'した' }[step.q] || '食べた');
+    else if (read.type === 'exercise') startExercise(read, value);
+    else if (read.type === 'yesExercise') askExercise([me(value)]);
+    else if (read.type === 'food' && read.slot) answerFood(read.slot, read.name, value);
+    else if (read.type === 'food') {
+      push(me(value), ask('いつのごはん？'));
+      setStep({ type: 'slot', name: read.name });
+    } else push(me(value), ask(say('unknown')));
+  };
 
   const handleSend = (e) => {
     e.preventDefault();
     const value = text.trim();
-    if (!value) return;
+    if (!value || step.type === 'busy') return;
     guarded(() => {
       setText('');
-      if (step.type === 'meal') askAmount(step.slot, value);
-      else askMinutes({ label: value, name: value, type: 'home' });
+      handleText(value);
     })();
   };
 
   const options = getOptions();
 
+  const undoButton = (m) => undoable && undoable.id === m.id && step.type !== 'busy' && (
+    <button type="button" onClick={guarded(handleUndo)} className="block mt-2.5 text-[11px] font-bold text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 cursor-pointer">
+      取り消す
+    </button>
+  );
+
   return (
-    <div className="min-h-full flex flex-col">
+    <div className="min-h-full flex flex-col gap-2.5">
+      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 flex items-center justify-between gap-2.5">
+        <span className="text-xs font-extrabold text-slate-800">話し方</span>
+        <div className="flex items-center gap-2.5 shrink-0" role="group" aria-label="話し方">
+          {TONES.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              aria-pressed={tone === t.id}
+              disabled={step.type === 'busy'}
+              onClick={guarded(() => changeTone(t.id))}
+              className={`px-3.5 py-2 rounded-xl border text-xs font-bold cursor-pointer disabled:opacity-40 ${tone === t.id ? 'bg-blue-600 border-blue-600 text-white' : 'bg-slate-50 border-slate-200 text-slate-600'}`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </div>
       <div className="flex-1 space-y-2.5 pb-3.5" role="log" aria-live="polite">
-        {log.map((m) => (
+        {log.map((m) => (m.from === 'help' ? (
+          <div key={m.id} role="alert" className="bg-white border-2 border-blue-300 rounded-2xl p-3.5 space-y-2.5 text-sm leading-relaxed text-slate-800">
+            <p>{m.text}</p>
+            <a href="tel:0120279338" className="block text-center rounded-xl bg-blue-600 text-white font-bold px-3.5 py-2.5">よりそいホットライン 0120-279-338</a>
+            <p className="text-xs text-slate-600">フリーダイヤルです。福島県からは <a href="tel:0120279226" className="font-bold underline">0120-279-226</a> です。今すぐ危ないときは、<a href="tel:119" className="font-bold underline">119</a> に電話してください。</p>
+          </div>
+        ) : m.from === 'note' ? (
+          <div key={m.id} className="pl-10 pr-3.5 text-[11px] leading-relaxed text-slate-600 break-words">
+            {m.text}
+            {undoButton(m)}
+          </div>
+        ) : (
           <div key={m.id} className={`flex items-end gap-2.5 ${m.from === 'me' ? 'justify-end' : 'justify-start'}`}>
             {m.from === 'bot' && <span className="w-8 h-8 rounded-xl bg-blue-600 text-white text-xs font-black flex items-center justify-center shrink-0">R</span>}
             <div className={`max-w-[78%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed break-words ${m.from === 'me' ? 'bg-blue-600 text-white' : 'bg-white text-slate-800 border border-slate-200/80'}`}>
+              {m.image && <img src={m.image} alt="載せた写真" onLoad={scrollToEnd} className="w-40 max-w-full max-h-52 object-cover rounded-xl mb-2.5" />}
               {m.text}
-              {undoable && undoable.id === m.id && step.type !== 'busy' && (
-                <button type="button" onClick={guarded(handleUndo)} className="block mt-2.5 text-[11px] font-bold text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 cursor-pointer">
-                  取り消す
-                </button>
-              )}
+              {undoButton(m)}
             </div>
           </div>
-        ))}
+        )))}
         <div ref={endRef} />
       </div>
 
@@ -454,12 +613,12 @@ export default function ChatScreen({ onRecorded }) {
           </div>
         )}
         {options.length > 0 && (
-          <div className="grid grid-cols-2 gap-2.5 max-h-60 overflow-y-auto">
+          <div className="grid grid-cols-2 gap-2.5 max-h-44 overflow-y-auto">
             {options.map((o) => (
               <button
                 key={o.key || o.label}
                 type="button"
-                onClick={guarded(o.run)}
+                onClick={guarded(() => o.run())}
                 className={`min-w-0 px-3 py-2.5 rounded-xl border text-xs font-bold cursor-pointer ${o.main ? 'bg-blue-600 border-blue-600 text-white' : 'bg-blue-50 border-blue-200 text-blue-800'}`}
               >
                 <span className="block truncate">{o.label}</span>
@@ -468,19 +627,26 @@ export default function ChatScreen({ onRecorded }) {
             ))}
           </div>
         )}
-        {canType && (
+        {step.type !== 'busy' && (
           <form onSubmit={handleSend} className="flex items-center gap-2.5">
+            <button type="button" aria-label="写真を載せる" onClick={guarded(() => fileRef.current && fileRef.current.click())} className="shrink-0 w-11 h-11 rounded-xl bg-slate-50 border border-slate-200 text-lg flex items-center justify-center cursor-pointer">📷</button>
             <input
               type="text"
               value={text}
               onChange={(e) => setText(e.target.value)}
-              maxLength={40}
+              maxLength={60}
               aria-label="文字で答える"
-              placeholder="文字や音声入力でもOK"
+              placeholder="メッセージ"
               className="flex-1 min-w-0 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-base text-slate-900 focus:outline-none focus:border-blue-500"
             />
             <button type="submit" disabled={!text.trim()} className="shrink-0 px-3.5 py-2.5 rounded-xl bg-blue-600 text-white text-xs font-bold cursor-pointer disabled:opacity-40">送る</button>
           </form>
+        )}
+        {step.type !== 'busy' && (
+          <p className="text-[10px] leading-relaxed text-slate-500">決まった文を自動で返しています。会話の文は、この端末の中だけに保存します。食べ物や運動の名前として記録したものは、アカウントで使っている場合、研究用のサーバーに保存され、研究の担当者が見ることがあります</p>
+        )}
+        {step.type !== 'busy' && hasKey && (
+          <p className="text-[10px] leading-relaxed text-slate-500">写真は、いつの食事か分かると、確認なしですぐにGoogleのGeminiへ送り、カロリーなどを推定します。顔や、人に知られたくないものが写った写真は選ばないでください（無料のキーでは、Googleの人が見ることがあります）</p>
         )}
         <input ref={fileRef} type="file" accept="image/*" onChange={handlePhoto} className="hidden" />
       </div>

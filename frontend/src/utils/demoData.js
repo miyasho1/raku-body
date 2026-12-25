@@ -280,7 +280,8 @@ export async function resetAllAppData(targetUid = null) {
     'profile_done',
     'onboarding_done',
     'chat_answers',
-    'chat_log'
+    'chat_log',
+    'chat_tone'
   ];
   keys.forEach((k) => removeUserStorageData(k, uid));
   keys.forEach((k) => {
