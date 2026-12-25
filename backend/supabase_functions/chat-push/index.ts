@@ -1,5 +1,11 @@
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL');
-const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+const readServiceKey = () => {
+  const old = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (old) return old;
+  const keys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') || '{}');
+  return keys.default || Object.values(keys)[0] || '';
+};
+const SERVICE_KEY = readServiceKey();
 const SUBJECT = 'https://miyasho1.github.io/raku-body/';
 const LATE_LIMIT_MIN = 40;
 
