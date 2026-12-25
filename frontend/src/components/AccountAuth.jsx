@@ -117,8 +117,12 @@ export default function AccountAuth({ onAuthenticated }) {
             onChange={(e) => setAgreed(e.target.checked)}
             className="mt-0.5 shrink-0"
           />
-          <span className="text-[10px] text-slate-600 leading-relaxed">
-            ニックネーム・メールアドレス・参加者番号・性別・年齢・活動量と、記録（体重・身長・目標・食事・運動・体型分析の結果、ヘルスケアと連携した場合は歩数・消費エネルギーなど）、チャットでの回答（「食べない」「測らない」「答えない」などを選んだことも含みます。会話の文そのものは、サーバーに保存しません。食べ物や運動の名前として記録したものは保存します）は、研究のためにサーバーに保存され、研究の担当者が見ることがあります。写真そのものはサーバーに保存しません（AIで分析するときは、GoogleのGeminiに送られます）。参加をやめたいときや、記録を消してほしいときは、研究の担当者に伝えてください（消去します）。この説明に同意します。
+          <span className="text-[11px] text-slate-600 leading-relaxed space-y-2.5">
+            <span className="block"><b>研究のためにサーバーに保存し、研究の担当者が見ることがあるもの</b><br />ニックネーム・メールアドレス・参加者番号・性別・年齢・活動量／体重・身長・目標・食事・運動・体型分析の結果などの記録（ヘルスケアと連携した場合は、歩数・消費エネルギーなど）／チャットで選んだ答え（「食べない」「測らない」「答えない」など）／1日のふり返りで選んだ気分と明日の目標／通知をオンにした場合は、通知の送り先と送った日時</span>
+            <span className="block"><b>サーバーに保存しないもの</b><br />写真／チャットの会話の文（食べ物や運動の名前として記録したものは保存します）</span>
+            <span className="block"><b>GoogleのGeminiに送るもの（AIを使う場合だけ・18歳以上）</b><br />写真／1日のふり返りでのAIとの会話・今日の気分・今日の記録のまとめ（食事の件数と運動）・体づくりの目標。無料のキーでは、Googleの人が見ることがあります</span>
+            <span className="block"><b>やめたいとき</b><br />研究の担当者に伝えてください。記録を消去します</span>
+            <span className="block font-bold">この説明に同意します。</span>
           </span>
         </label>
       )}

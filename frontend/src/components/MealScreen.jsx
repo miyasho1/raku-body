@@ -278,7 +278,7 @@ export default function MealScreen({ onRecordSuccess, dataVersion, initialTab = 
       if (!analysis) {
         setMessage({
           type: 'error',
-          text: 'AIで読み取れませんでした（AIの設定がない、通信に失敗した、または写真から読み取れなかった）。メニューの「AI（Gemini）の設定」を確認するか、「手動」タブでメニューを選んでください。'
+          text: 'AIで読み取れませんでした（AIの設定がない、18歳未満で使えない、通信に失敗した、または写真から読み取れなかった）。メニューの「AI（Gemini）の設定」を確認するか、「手動」タブでメニューを選んでください。'
         });
         return;
       }
@@ -431,7 +431,7 @@ export default function MealScreen({ onRecordSuccess, dataVersion, initialTab = 
       if (!extracted) {
         setMessage({
           type: 'error',
-          text: 'AIで成分表を読み取れませんでした（AIの設定がない、通信に失敗した、または写真から読み取れなかった）。数値を手で入力してください。'
+          text: 'AIで成分表を読み取れませんでした（AIの設定がない、18歳未満で使えない、通信に失敗した、または写真から読み取れなかった）。数値を手で入力してください。'
         });
       } else {
         setLabelAiResult({ source: extracted.source, ai_original: extracted.ai_original });

@@ -1,4 +1,5 @@
 import { getUserStorageData, setUserStorageData } from './authService';
+import { shareToneWithWorker } from './pushNotify';
 
 export const TONES = [
   { id: 'friend', label: '友達' },
@@ -37,6 +38,22 @@ const LINES = {
     canceled: 'OK！記録はしてないよ。',
     finish: '今聞きたいのはこれだけ！あとで開いてくれたら、続き聞くね。',
     finishNight: '今日はこれでOK！ゆっくり休んで。',
+    askReview: 'ねえ、今日1日どうだった？',
+    reviewGood: 'いいじゃん！聞けてうれしい！',
+    reviewNormal: 'そっか！ふつうの日もいいよね。',
+    reviewBad: 'そっか、そういう日もあるよね。話してくれてありがと。',
+    reviewIntro: '今日のこと、まとめてみたよ！',
+    reviewMove: '体も動かせたんだね。おつかれ！',
+    reviewMeals: 'ごはんのこと、たくさん教えてくれてありがと！',
+    reviewThanks: '今日も話してくれてありがと！',
+    reviewAgain: 'そうなんだね！全体ではどうだった？下から選んでくれる？',
+    planAgain: 'そっか！明日のことは、下から選んでくれる？',
+    askPlan: '明日はなにか意識してみる？',
+    gotPlan: (label) => `「${label}」ね、OK！明日また話そ！`,
+    noPlan: 'OK！いつも通りでいこう！',
+    reviewLater: 'OK！寝る前にでも、また聞かせて。',
+    reviewNone: 'OK！ゆっくり休んで。',
+    planReminder: (label) => `昨日「${label}」って言ってたよね。無理のない範囲でいこ！`,
     care: 'そっか。話してくれてありがとう。無理に答えなくて大丈夫だよ。',
     otherDay: 'ごめん、ここで記録できるのは今日の分だけなんだ！',
     oneByOne: 'いっぱいあるね！1つずつ教えて。',
@@ -76,6 +93,22 @@ const LINES = {
     canceled: '大丈夫だよ。記録はしていないよ。',
     finish: 'またあとで開いてくれたら、続きを聞かせてね。',
     finishNight: '今日もおつかれさま。ゆっくり休んでね。',
+    askReview: '今日はどんな1日だった？聞かせて。',
+    reviewGood: 'よかった。聞けてうれしいな。',
+    reviewNormal: 'そっか。いつも通りの日も大事だよね。',
+    reviewBad: 'そっか、そういう日もあるよね。話してくれてありがとう。',
+    reviewIntro: '今日のこと、まとめてみたよ。',
+    reviewMove: '体も動かせたんだね。おつかれさま。',
+    reviewMeals: 'ごはんのこと、たくさん教えてくれてありがとう。',
+    reviewThanks: '今日も話してくれてありがとう。',
+    reviewAgain: 'そうなんだね。全体ではどうだった？下から選んでくれる？',
+    planAgain: 'そっか。明日のことは、下から選んでくれる？',
+    askPlan: '明日はなにか意識してみる？',
+    gotPlan: (label) => `「${label}」だね。明日また聞かせてね。`,
+    noPlan: 'わかった。いつも通りで大丈夫だよ。',
+    reviewLater: 'わかった。話したくなったら聞かせてね。',
+    reviewNone: 'わかった。ゆっくり休んでね。',
+    planReminder: (label) => `昨日「${label}」って言ってたね。無理のない範囲でね。`,
     care: 'そっか。話してくれてありがとう。今日は無理に答えなくて大丈夫だよ。',
     otherDay: 'ごめんね、ここでは今日の分だけ記録できるよ。',
     oneByOne: 'たくさんあるね。1つずつ教えてくれる？',
@@ -93,6 +126,7 @@ export function getTone() {
 
 export function setTone(id) {
   setUserStorageData('chat_tone', id);
+  shareToneWithWorker(id);
 }
 
 export function say(key, ...args) {

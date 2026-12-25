@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { getStoredGeminiKey, setStoredGeminiKey, testGeminiConnection } from '../utils/geminiAnalyzer';
+import { getStoredGeminiKey, isUnder18, setStoredGeminiKey, testGeminiConnection } from '../utils/geminiAnalyzer';
 import { getCurrentAuthUser } from '../utils/authService';
 import { pushAllLocalRecords } from '../utils/serverSync';
 
@@ -34,6 +34,7 @@ export default function AiAndBackupSettings({ onRestored }) {
   const handleSaveKey = async () => {
     const key = keyInput.trim();
     if (!key) return;
+    if (!window.confirm('Googleの決まりで、AIは18歳以上の人だけが使えます。あなたは18歳以上ですか？')) return;
     setIsTesting(true);
     setAiStatus(null);
     const { ok, reason } = await testGeminiConnection(key);
@@ -112,7 +113,12 @@ export default function AiAndBackupSettings({ onRestored }) {
 
   return (
     <>
-      <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200/80 space-y-2">
+      {isUnder18() ? (
+        <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200/80 space-y-2.5">
+          <div className="text-xs font-extrabold text-slate-800">AI（Gemini）の設定</div>
+          <p className="text-[11px] text-slate-600 leading-relaxed">Googleの決まりで、AIは18歳以上の人だけが使えます。食事・運動・体重は、ボタンや文字で記録できます。</p>
+        </div>
+      ) : <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200/80 space-y-2">
         <div className="flex items-center justify-between gap-2.5">
           <div className="text-xs font-extrabold text-slate-800">AI（Gemini）の設定</div>
           <span className={`text-[10px] font-bold px-2 py-0.5 rounded-xl border ${hasKey ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80' : 'bg-white text-slate-500 border-slate-200'}`}>
@@ -120,7 +126,7 @@ export default function AiAndBackupSettings({ onRestored }) {
           </span>
         </div>
         <p className="text-[10px] text-slate-500 leading-relaxed">
-          自分のGemini APIキーを入れると、写真の分析にAIを使えます。AIで分析するとき、写真はGoogleのGeminiに送られます（体型写真は、送る前に顔が写っていないか調べます）。無料のキーで送った写真や内容は、Googleの人がサービスの改善のために見ることがあります（Googleの規約による。送られる前に、アカウントとのつながりは外されます）。顔や、人に知られたくないものが写った写真は送らないでください。キーはこの端末に保存され、書き出しのファイルには入りません。
+          自分のGemini APIキーを入れると、写真の分析と、チャットの1日のふり返りにAIを使えます。Googleの決まりで、18歳以上の人だけが使えます。AIで分析するとき、写真はGoogleのGeminiに送られます（体型写真は、送る前に顔が写っていないか調べます）。無料のキーで送った写真や内容は、Googleの人がサービスの改善のために見ることがあります（Googleの規約による。送られる前に、アカウントとのつながりは外されます）。顔や、人に知られたくないものが写った写真は送らないでください。キーはこの端末に保存され、書き出しのファイルには入りません。
         </p>
         <div className="flex items-center gap-2.5">
           <input
@@ -195,12 +201,12 @@ export default function AiAndBackupSettings({ onRestored }) {
             </p>
           </div>
         )}
-      </div>
+      </div>}
 
       <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200/80 space-y-2">
         <div className="text-xs font-extrabold text-slate-800">記録のバックアップ</div>
         <p className="text-[10px] text-slate-500 leading-relaxed">
-          記録はこの端末に保存されています。こまめにファイルへ書き出しておくと、消えたときに戻せます。書き出したファイルには体重などの記録と、ログイン中のアカウント名が含まれるので、人に渡さないでください。
+          記録はこの端末に保存されています。こまめにファイルへ書き出しておくと、消えたときに戻せます。書き出したファイルには体重などの記録とチャットの会話、ログイン中のアカウント名が含まれるので、人に渡さないでください。
         </p>
         <div className="grid grid-cols-2 gap-2.5">
           <button

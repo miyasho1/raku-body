@@ -1,3 +1,5 @@
+import { getUserStorageData } from './authService';
+
 export function revokeImagePreviewUrl(url) {
   if (url && typeof url === 'string' && url.startsWith('blob:')) {
     try {
@@ -106,7 +108,13 @@ const GEMINI_KEY_STORAGE = 'raku_gemini_api_key';
 const GEMINI_MODELS = ['gemini-flash-latest', 'gemini-flash-lite-latest'];
 const GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
 
+export const isUnder18 = () => {
+  const { age } = getUserStorageData('profile_basic', null) || {};
+  return Number(age) > 0 && Number(age) < 18;
+};
+
 export function getStoredGeminiKey() {
+  if (isUnder18()) return '';
   try {
     return (localStorage.getItem(GEMINI_KEY_STORAGE) || '').trim();
   } catch {
@@ -282,7 +290,13 @@ async function callGeminiViaServer(prompt, base64Data, mimeType) {
   return null;
 }
 
+export async function askGeminiJson(prompt) {
+  const apiKey = getStoredGeminiKey();
+  return apiKey ? callGeminiDirect(prompt, null, null, apiKey) : null;
+}
+
 async function executeGeminiCall(prompt, base64Data, mimeType) {
+  if (isUnder18()) return null;
   const apiKey = getStoredGeminiKey();
   if (apiKey) {
     const direct = await callGeminiDirect(prompt, base64Data, mimeType, apiKey);
@@ -292,6 +306,7 @@ async function executeGeminiCall(prompt, base64Data, mimeType) {
 }
 
 export async function testGeminiConnection(apiKey) {
+  if (isUnder18()) return { ok: false, reason: 'AIは18歳以上の人だけが使えます。' };
   const key = (apiKey || '').trim();
   if (!key) return { ok: false, reason: 'キーが空です。' };
   let result = null;

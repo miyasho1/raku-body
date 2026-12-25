@@ -141,7 +141,8 @@ export function clearGuestSessionData() {
     'onboarding_done',
     'chat_answers',
     'chat_log',
-    'chat_tone'
+    'chat_tone',
+    'chat_ai_ok'
   ];
   dataTypes.forEach((t) => {
     try {

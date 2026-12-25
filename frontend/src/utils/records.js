@@ -198,3 +198,24 @@ export function getLatestBodyFat() {
 export function removeRecords(kind, ids) {
   setUserStorageData(kind, readList(kind).filter((r) => !ids.includes(r.id)));
 }
+
+export function summarizeToday() {
+  const today = todayStr();
+  const meals = todayMeals();
+  const workouts = readList('workouts');
+  const active = [...workouts, ...readList('logs')];
+  const start = new Date();
+  start.setDate(start.getDate() - 6);
+  const from = toDateStr(start);
+  const sum = (key) => Math.round(meals.reduce((total, m) => total + (Number(m[key]) || 0), 0));
+  const latest = getLatestWeight();
+  return {
+    mealCount: meals.length,
+    calories: sum('calories'),
+    protein: sum('protein_g'),
+    exercises: workouts.filter((w) => dateOf(w) === today).map((w) => `${w.menu_name}${w.duration_min ? ` ${w.duration_min}分` : ''}`),
+    exercised: active.some((r) => dateOf(r) === today),
+    activeDays: new Set(active.map(dateOf).filter((d) => d >= from && d <= today)).size,
+    weight: latest && latest.date === today ? Number(latest.weight) : null
+  };
+}

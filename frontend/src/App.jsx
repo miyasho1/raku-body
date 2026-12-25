@@ -12,6 +12,9 @@ import WorkoutHubScreen from './components/WorkoutHubScreen';
 import LoginScreen from './components/LoginScreen';
 import OnboardingGuide from './components/OnboardingGuide';
 import ProfileSetup from './components/ProfileSetup';
+import NotificationSettings from './components/NotificationSettings';
+import { getTone } from './utils/chatTone';
+import { disablePush, renewPush, shareToneWithWorker } from './utils/pushNotify';
 import AiAndBackupSettings from './components/AiAndBackupSettings';
 import AdminScreen from './components/AdminScreen';
 import HealthLinkSettings from './components/HealthLinkSettings';
@@ -88,13 +91,22 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
 
+  useEffect(() => {
+    if (authUser) shareToneWithWorker(getTone());
+    if (authUser?.authProvider === 'server') renewPush();
+  }, [authUser]);
+
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return undefined;
+    const openChat = (e) => {
+      if (e.data && e.data.type === 'OPEN_CHAT') setActiveTab('chat');
+    };
+    navigator.serviceWorker.addEventListener('message', openChat);
+    return () => navigator.serviceWorker.removeEventListener('message', openChat);
+  }, []);
+
   const getBreadcrumbs = () => {
     switch (activeTab) {
-      case 'chat':
-        return [
-          { label: 'ホーム', tab: 'home' },
-          { label: 'チャットで記録', tab: null }
-        ];
       case 'body-analysis':
         return [
           { label: 'ホーム', tab: 'home' },
@@ -150,6 +162,7 @@ export default function App() {
     refreshServerUser(authUser).then(({ status, user: u }) => {
       if (status === 'offline') return;
       if (status !== 'ok') {
+        disablePush();
         clearAuthUserSession();
         setAuthUser(null);
         return;
@@ -328,7 +341,7 @@ export default function App() {
       setStoredGeminiKey('');
     }
     if (authUser?.authProvider === 'server') {
-      flushPending().finally(() => signOutServer());
+      Promise.allSettled([flushPending(), disablePush()]).finally(() => signOutServer());
     }
     setIsAdminOpen(false);
     clearAuthUserSession();
@@ -539,7 +552,7 @@ export default function App() {
           <LoginScreen onLoginSuccess={handleLoginSuccess} />
         ) : (
           <>
-            <header className="bg-white px-4 safe-top-mobile pb-3 flex items-center justify-between shrink-0 z-20">
+            {activeTab !== 'chat' && <header className="bg-white px-4 safe-top-mobile pb-3 flex items-center justify-between shrink-0 z-20">
               <div className="flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center font-black text-base shadow-2xs">
                   R
@@ -587,9 +600,9 @@ export default function App() {
                   </svg>
                 </button>
               </div>
-            </header>
+            </header>}
 
-            <nav className="border-y border-slate-200/80 bg-slate-50/90 px-4 py-1.5 flex items-center text-[11px] text-slate-500 overflow-x-auto whitespace-nowrap shrink-0 z-20 no-scrollbar [&::-webkit-scrollbar]:hidden">
+            {activeTab !== 'chat' && <nav className="border-y border-slate-200/80 bg-slate-50/90 px-4 py-1.5 flex items-center text-[11px] text-slate-500 overflow-x-auto whitespace-nowrap shrink-0 z-20 no-scrollbar [&::-webkit-scrollbar]:hidden">
               {getBreadcrumbs().map((bc, idx) => (
                 <React.Fragment key={idx}>
                   {idx > 0 && <span className="mx-1.5 text-slate-400">›</span>}
@@ -606,9 +619,18 @@ export default function App() {
                   )}
                 </React.Fragment>
               ))}
-            </nav>
+            </nav>}
 
-            <main key={activeTab} className="flex-1 overflow-y-auto overflow-x-hidden px-4 py-3.5 no-scrollbar [&::-webkit-scrollbar]:hidden">
+            {activeTab === 'chat' && (
+              <ChatScreen
+                user={authUser}
+                onRecorded={handleQuickRecorded}
+                onBack={() => setActiveTab('home')}
+                onOpenMenu={() => setIsDrawerOpen(true)}
+              />
+            )}
+
+            {activeTab !== 'chat' && <main key={activeTab} className="flex-1 overflow-y-auto overflow-x-hidden px-4 py-3.5 no-scrollbar [&::-webkit-scrollbar]:hidden">
               {activeTab === 'home' && (
                 <HomeScreen
                   streakDays={streakDays}
@@ -631,7 +653,6 @@ export default function App() {
                 />
               )}
 
-              {activeTab === 'chat' && <ChatScreen onRecorded={handleQuickRecorded} />}
 
               {activeTab === 'body-analysis' && (
                 <BodyAnalysisScreen
@@ -698,9 +719,9 @@ export default function App() {
                   dataVersion={dataVersion}
                 />
               )}
-            </main>
+            </main>}
 
-            <Navigation
+            {activeTab !== 'chat' && <Navigation
               activeTab={getNavActiveTab()}
               onSelectTab={(tabId) => {
                 if (tabId === 'workout') {
@@ -708,7 +729,7 @@ export default function App() {
                 }
                 setActiveTab(tabId);
               }}
-            />
+            />}
           </>
         )}
 
@@ -887,6 +908,8 @@ export default function App() {
                     onImported={() => setDataVersion((v) => v + 1)}
                   />
                 )}
+
+                <NotificationSettings user={authUser} />
 
                 <AiAndBackupSettings
                   onRestored={async () => {

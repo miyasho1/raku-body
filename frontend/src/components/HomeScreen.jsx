@@ -283,7 +283,7 @@ export default function HomeScreen({
     try {
       const extracted = await analyzeNutritionLabelImage(file);
       if (!extracted) {
-        setOcrMessage('AIで成分表を読み取れませんでした（AIの設定がない、通信に失敗した、または写真から読み取れなかった）。数値を手で入力してください。');
+        setOcrMessage('AIで成分表を読み取れませんでした（AIの設定がない、18歳未満で使えない、通信に失敗した、または写真から読み取れなかった）。数値を手で入力してください。');
         return;
       }
       setOcrAiResult({ source: extracted.source, ai_original: extracted.ai_original });
